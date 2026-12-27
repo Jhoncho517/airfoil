@@ -1,160 +1,602 @@
 import './style.css';
-import { SceneView } from './scene.js';
-import { AIRCRAFT,demoFlight,demoWeather } from './demo.js';
-import { airData,isa,FT,distanceKm } from './physics.js';
-import bundledTerrain from './data/demo-terrain.json';
-const $=id=>document.getElementById(id),fmt=(n,d=0)=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
-const esc=s=>String(s??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const MULTI={B737:'B738',B738:'B738',B739:'B738',A319:'A320',A320:'A320',A321:'A320',B788:'B789',B789:'B789',B78X:'B789'};
-const VIEWS={
-  earth:['Earth navigation','Explore the geographic position and flight track.','Natural Earth 1:110m geographic boundaries · marker altitude exaggerated. Demo route is a great-circle illustration.'],
-  flow:['Aerodynamic view','Rotate the aircraft to explore animated relative airflow.','Kinematic streamline visualization, not a CFD solution. Crosswind deflection is illustrative.'],
-  pressure:['Pressure view','Qualitative surface pressure pattern on the approximate airframe.','Blue and teal indicate illustrative lower pressure; amber indicates higher. Not measured pressure or a computed Cp field.'],
-  atmosphere:['Atmospheric view','Explore wind direction and speed through vertical pressure levels.','Forecast pressure-level arrows point where wind is blowing; lengths are scaled for visibility.'],
-  terrain:['Terrain','Inspect actual elevation samples beneath the aircraft position.','Copernicus DEM GLO-90 via Open-Meteo · 9 × 9 samples across 100 km · 8× vertical exaggeration.'],
-  profile:['Flight profile','Inspect the altitude history or replay the complete demo flight.','Demo profile is simulated; tracked history contains only observations collected during this session.'],
-  aircraft:['Aircraft explorer','Explore wings, engines, fuselage and tail in true 3D.','Parametric educational model, not manufacturer CAD. Dimensions are representative of the selected reference type.']
+import { airData, isa, FT, distanceKm, greatCircle } from './physics.js';
+import { AIRCRAFT, demoFlight, demoWeather, ROUTE } from './demo.js';
+import { radar, canvasSize } from './radar.js';
+import { lab } from './lab.js';
+import terrainExample from './data/demo-terrain.json';
+const $ = (id) => document.getElementById(id);
+const icons = {
+  search: 'M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2',
+  info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 11v6 M12 7v.2',
+  map: 'M3 5l6-3 6 3 6-3v17l-6 3-6-3-6 3z M9 2v17 M15 5v17',
+  earth: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M2 12h20 M12 2c-6 6-6 14 0 20 6-6 6-14 0-20',
+  plane: 'M3 14l2-2 4 1 5-5-10-4 2-2 12 2 2-2q4-2 2 2l-2 2 2 12-2 2-4-10-5 5 1 4-2 2-2-5z',
+  terrain: 'M2 20 9 5l4 7 3-5 6 13z M6 12l3 2 2-3',
+  wind: 'M3 8h10a3 3 0 1 0-3-3 M2 12h17a3 3 0 1 0-3-3 M4 16h9a3 3 0 1 1-3 3',
+  chart: 'M3 3v18h18 M6 15l4-6 4 3 6-8',
+  plus: 'M5 12h14 M12 5v14',
+  minus: 'M5 12h14',
+  target: 'M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M12 1v6 M12 17v6 M1 12h6 M17 12h6 M12 12h.1',
+  expand: 'M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6',
+  swap: 'M3 7h17l-4-4 M21 17H4l4 4',
+  link: 'M9 15l6-6 M13 5l2-2a4 4 0 0 1 6 6l-5 5 M11 19l-2 2a4 4 0 0 1-6-6l5-5',
+  pause: 'M8 5v14 M16 5v14',
+  play: 'M6 4v16l14-8z',
+  refresh: 'M21 4v6h-6 M20 10a8 8 0 1 0-1 7',
+  download: 'M12 3v12 M6 9l6 6 6-6 M4 16v5h16v-5',
+  close: 'M5 5l14 14 M19 5 5 19',
 };
-let state={mode:'earth',progress:.64,model:'B738',flight:demoFlight(),air:null,weather:demoWeather(10668),levels:[],terrain:bundledTerrain,history:[],liveQuery:null,playing:false,weatherKey:null,fetchSeq:0,terrainSeq:0};
-let scene;try{scene=new SceneView($('scene'))}catch(e){$('webgl-error').hidden=false;console.warn('WebGL unavailable',e)}
-function demoLevels(){return [1000,850,700,500,400,300,250,200,150].map((pressureHpa,i)=>({pressureHpa,heightM:[110,1500,3000,5600,7200,9200,10400,11800,13600][i],tempC:isa([110,1500,3000,5600,7200,9200,10400,11800,13600][i]).tempC,windMps:10+i*3,windDir:235+i*5}));}
-state.levels=demoLevels();
-const isDemo=()=>state.flight.source==='demo';
-function notice(message='',error=false){$('notice').textContent=message;$('notice').classList.toggle('error',error);}
-function badge(el,text,kind){el.textContent=text;el.className='badge '+kind;}
-function set(id,val){$(id).textContent=val;}
-function setBusy(id,busy){$(id).disabled=busy;}
-function sourceText(){
-  if(isDemo()&&state.weather.source==='demo')return 'Illustrative wind and ISA atmosphere; use Fetch weather for actual forecast at the simulated position.';
-  if(state.weather.source==='Open-Meteo forecast')return 'Open-Meteo upper-air model · valid '+new Date(state.weather.validAt).toLocaleString()+' · interpolated by geopotential height. Not onboard measurements.';
-  return 'ISA standard atmosphere. No verified wind available; airspeed, Mach and dynamic pressure remain unavailable.';
+const icon = (k) =>
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+  icons[k] +
+  '"/></svg>';
+document.querySelectorAll('[data-i]').forEach((n) => (n.innerHTML = icon(n.dataset.i)));
+const text = (id, s) => ($(id).textContent = s),
+  num = (x, d = 0) =>
+    Number.isFinite(x)
+      ? x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
+      : '—';
+const warn = (s) => {
+  $('notice').hidden = !s;
+  text('notice', s);
+};
+const age = (f) =>
+  f?.observedAt ? Math.round((Date.now() - Date.parse(f.observedAt)) / 1000) : Infinity;
+const unit = (n, u, d = 0) => num(n, d) + ' <em>' + u + '</em>';
+const speed = (f) => (Number.isFinite(f?.groundMps) ? f.groundMps * 3.6 : null);
+const S = {
+  mode: 'map',
+  traffic: [],
+  flight: null,
+  history: [],
+  terrain: null,
+  levels: [],
+  model: 'GENERIC',
+  sim: false,
+  paused: false,
+  air: null,
+  route: Array.from({ length: 101 }, (_, i) => greatCircle(ROUTE.origin, ROUTE.destination, i / 100)),
+};
+const map = radar($('map'), (f) => choose(f)),
+  updateLab = lab();
+const models = {
+  B738: 'B738',
+  B739: 'B738',
+  B737: 'B738',
+  B38M: 'B738',
+  A320: 'A320',
+  A20N: 'A320',
+  A319: 'A320',
+  A321: 'A320',
+  A21N: 'A320',
+  B788: 'B789',
+  B789: 'B789',
+  B78X: 'B789',
+};
+let view,
+  seq = 0,
+  trafficSeq = 0,
+  searching = false,
+  polling = false,
+  weatherSeq = 0,
+  terrainSeq = 0,
+  lastWeather = 0,
+  lastTraffic = 0,
+  lastPoll = 0,
+  wxPoint = null,
+  weather = null,
+  selectedMode = 'flow',
+  badGL = false;
+const api = async (path, params = {}) => {
+  const r = await fetch('/api/' + path + '?' + new URLSearchParams(params), {
+    signal: AbortSignal.timeout(21000),
+    cache: 'no-store',
+  });
+  if (!r.headers.get('content-type')?.includes('json'))
+    throw Error('Data service unavailable. Please reload.');
+  const data = await r.json();
+  if (!r.ok) throw Error(data.error || 'Feed unavailable');
+  return data;
+};
+function clock() {
+  const f = S.flight;
+  text('utc', new Date().toISOString().slice(11, 19) + ' UTC');
+  const elapsed = age(f),
+    fresh = elapsed >= -30 && elapsed < 120;
+  text(
+    'status',
+    S.sim
+      ? 'Demo'
+      : !f
+        ? 'Awaiting feed'
+        : S.paused
+          ? 'Paused'
+          : fresh
+            ? 'Live · ' + Math.max(0, elapsed) + 's ago'
+            : 'Stale position',
+  );
+  $('status').className = S.sim || S.paused || !fresh ? 'old' : '';
+  text(
+    'stamp',
+    S.sim
+      ? 'Simulated JFK to SFO'
+      : f
+        ? f.source +
+          ' · ' +
+          new Date(f.observedAt).toISOString().slice(11, 19) +
+          ' UTC' +
+          (S.paused ? '' : ' · 20s refresh')
+        : 'Waiting for an observation',
+  );
 }
-function altText(n){return fmt(n*FT)+' ft'}
-function render(reset=false,draw=true){
-  const f=state.flight;state.air=airData(f,state.weather);
-  const a=state.air;
-  set('flight-title',f.callsign||'Unknown callsign');set('route-label',isDemo()?f.origin.code+'  →  '+f.destination.code+'  ·  '+f.aircraft:(f.aircraft||'Unknown aircraft type')+(f.registration?' · '+f.registration:'')+(f.icao24?' · '+f.icao24.toUpperCase():''));
-  const age=f.observedAt?Math.max(0,(Date.now()-Date.parse(f.observedAt))/1000):null;
-  badge($('flight-badge'),isDemo()?'DEMO FLIGHT':age!==null&&age<=120?'TRACKED':'STALE / UNKNOWN',isDemo()?'demo':age!==null&&age<=120?'live':'stale');
-  $('refresh').hidden=isDemo()||!state.liveQuery;
-  set('phase',f.phase?.toUpperCase()||'UNKNOWN');
-  set('altitude',fmt(f.altM*FT));set('alt-kind',isDemo()?'Simulated altitude':(f.altitudeKind||'Reported')+' altitude');
-  set('gs',fmt(Number.isFinite(f.groundMps)?f.groundMps*3.6:null));set('track',Number.isFinite(f.track)?'Track '+fmt(f.track)+'° true':'Track unavailable');
-  set('vs',fmt(Number.isFinite(f.verticalMps)?f.verticalMps*FT*60:null));
-  set('coords',fmt(f.lat,3)+'°, '+fmt(f.lon,3)+'°');
-  set('obs-time',isDemo()?'Simulated coordinates':f.observedAt?'Observed '+new Date(f.observedAt).toLocaleTimeString()+' · '+fmt(age)+'s ago':'No position timestamp');
-  const w=state.weather;badge($('weather-badge'),w.source==='demo'?'DEMO':w.source==='Open-Meteo forecast'?'FORECAST':'ISA EST.',w.source==='Open-Meteo forecast'?'live':'demo');
-  set('temp',fmt(a.tempC,1));set('pressure',fmt(a.pressureHpa,1));set('wind',fmt(Number.isFinite(a.windMps)?a.windMps*3.6:null));set('wind-direction',Number.isFinite(a.windDir)?fmt(a.windDir)+'° true':'Not available');
-  set('mach',fmt(a.mach,2));set('density',fmt(a.density,3)+' kg/m³');set('dynamic',a.dynamicPa==null?'—':fmt(a.dynamicPa/1000,1)+' kPa');set('weather-source',sourceText());
-  $('timeline').hidden=false;$('progress').hidden=!isDemo();$('timeline').querySelector('.ticks').hidden=!isDemo();
-  $('progress').value=Math.round(state.progress*1000);set('progress-label',isDemo()?Math.round(state.progress*100)+'%':state.history.length+' obs.');
-  set('timeline-desc',isDemo()?'Simulated route replay':state.playing?'Tracking refresh every 120 seconds':'Session observations · start live refresh');
-  set('play',state.playing?'Ⅱ':'▶');$('play').setAttribute('aria-label',state.playing?'Pause':isDemo()?'Play simulated flight':'Start automatic refresh');
-  set('view-title',VIEWS[state.mode][0]);set('view-desc',VIEWS[state.mode][1]);set('visual-footer',VIEWS[state.mode][2]);
-  $('scene').hidden=state.mode==='profile';$('profile-panel').hidden=state.mode!=='profile';
-  $('reset-view').hidden=state.mode==='profile';$('view-tools').hidden=state.mode==='profile';
-  $('view-overlay').hidden=state.mode==='profile';set('view-overlay',state.mode==='terrain'?(state.terrain?altText(f.altM)+' MSL · terrain grid '+fmt(state.terrain.lat,2)+'°, '+fmt(state.terrain.lon,2)+'°':'No elevation grid loaded'):state.mode==='atmosphere'?(w.source==='demo'?'ILLUSTRATIVE WIND PROFILE':state.levels.length?'FORECAST LEVELS':'NO FORECAST LEVELS'):state.mode==='earth'?(isDemo()?'DEMO ROUTE':'OBSERVED TRACK')+' · '+altText(f.altM):AIRCRAFT[state.model].name.toUpperCase()+' · '+(state.mode==='aircraft'?'REFERENCE GEOMETRY':'ILLUSTRATIVE MODEL'));
-  $('webgl-error').hidden=!!scene||state.mode==='profile';
-  if(scene){scene.active=state.mode!=='profile';if(state.mode!=='profile'&&draw)scene.view(state.mode,state,reset);}
-  if(state.mode==='profile')requestAnimationFrame(drawProfile);
-  renderDetails();
-  $('airframe').value=state.model;set('model-note',isDemo()?'Approximate geometry':f.type?'Reference type: '+f.type:'Unknown type · generic reference');
+function render(reset = false, drawLab = true) {
+  const f = S.flight;
+  clock();
+  text('callsign', f?.callsign || 'Select a flight');
+  text(
+    'details',
+    !f
+      ? 'Search or choose an aircraft'
+      : S.sim
+        ? 'JFK to SFO · simulated'
+        : [f.registration || f.icao24.toUpperCase(), f.type || f.aircraft, f.phase]
+            .filter(Boolean)
+            .join(' · '),
+  );
+  text('position', f ? num(f.lat, 3) + '°  ' + num(f.lon, 3) + '°' : 'No position selected');
+  $('metrics').innerHTML = [
+    ['Altitude', unit(f ? f.altM * FT : null, 'ft')],
+    ['Ground speed', unit(speed(f), 'km/h')],
+    ['True track', unit(f?.track, '°')],
+    ['Vertical speed', unit(Number.isFinite(f?.verticalMps) ? f.verticalMps * FT * 60 : null, 'ft/min')],
+  ]
+    .map(([label, value]) => '<div><label>' + label + '</label><strong>' + value + '</strong></div>')
+    .join('');
+  S.air = f ? airData(f, weather || isa(f.altM)) : null;
+  const a = S.air;
+  $('conditions').innerHTML = [
+    ['Air temp.', unit(a?.tempC, '°C', 1)],
+    ['Pressure', unit(a?.pressureHpa, 'hPa')],
+    [
+      'Wind from',
+      a?.windMps != null ? unit(a.windMps * 3.6, 'km/h') + ' <em>' + num(a.windDir) + '°</em>' : '—',
+    ],
+  ]
+    .map(([k, v]) => '<div><label>' + k + '</label><strong>' + v + '</strong></div>')
+    .join('');
+  text(
+    'forecastTime',
+    !f
+      ? 'No weather loaded'
+      : weather?.validAt
+        ? 'Open-Meteo forecast · ' + weather.validAt.replace('T', ' ').replace('Z', ' UTC')
+        : S.sim
+          ? 'Illustrative wind · standard atmosphere'
+          : 'ISA estimate · forecast wind unavailable',
+  );
+  $('pause').innerHTML = icon(S.paused ? 'play' : 'pause');
+  $('pause').setAttribute('aria-label', S.paused ? 'Resume updates' : 'Pause updates');
+  $('replay').hidden = !S.sim;
+  $('airframe').value = S.model;
+  $('demo').textContent = S.sim ? 'Return to live' : 'Demo flight';
+  for (const k of ['pause', 'forecast', 'copy']) $(k).disabled = !f;
+  if (drawLab) updateLab(a);
+  draw(reset);
 }
-function renderDetails(){
-  const f=state.flight,a=AIRCRAFT[state.model],w=state.weather,t=state.terrain;
-  const card=(label,value)=>'<div>'+esc(label)+'<strong>'+esc(value)+'</strong></div>';
-  const grid=list=>'<div class="detail-grid">'+list.map(x=>card(...x)).join('')+'</div>';
-  let html='';
-  if(state.mode==='earth'){
-    html='<h2>Position and track</h2>'+grid([['Latitude',fmt(f.lat,4)+'°'],['Longitude',fmt(f.lon,4)+'°'],['Altitude',altText(f.altM)]])+'<p>Geographic boundaries: Natural Earth. '+(isDemo()?'Route path is a simulated great-circle segment.':'The amber trail shows observed positions during this session. Origin, destination and future route are not inferred.')+'</p>';
-  }else if(state.mode==='flow'){
-    html='<h2>Airflow model</h2><p>Streamlines are a qualitative, procedural animation with an approximate wind-relative direction, not calculated local fluid trajectories. Actual wing-scale flow requires aircraft-specific geometry and boundary conditions.</p>'+grid([['Estimated true airspeed',state.air.trueMps==null?'Unavailable':fmt(state.air.trueMps*3.6)+' km/h'],['Dynamic pressure',state.air.dynamicPa==null?'Unavailable':fmt(state.air.dynamicPa/1000,1)+' kPa'],['Angle of attack','Not available']]);
-  }else if(state.mode==='pressure'){
-    html='<h2>Relative pressure illustration</h2><div class="legend"></div><div class="legend-labels"><span>Illustrative lower</span><span>Illustrative higher</span></div><p>Surface colors are qualitative, not numerical pressure values. Ambient pressure in the telemetry panel is separately calculated from ISA or interpolated forecast pressure levels.</p>';
-  }else if(state.mode==='terrain'){
-    html='<h2>Geographic terrain</h2><p>'+ (t?'Sampled from '+esc(t.source)+'. The grid contains 81 elevation points, approximately 12.5 km apart. Vertical relief is exaggerated 8×.':'No terrain data for this position. Request a new elevation grid.')+'</p>'+
-      (t?grid([['Min elevation',fmt(Math.min(...t.elevations))+' m'],['Max elevation',fmt(Math.max(...t.elevations))+' m'],['Grid center',fmt(t.lat,2)+'°, '+fmt(t.lon,2)+'°']]):'')+
-      '<button id="terrain-refresh" class="secondary">Fetch terrain here</button><p>Contains modified Copernicus DEM GLO-90 data (2021) via <a href="https://open-meteo.com/en/docs/elevation-api" target="_blank" rel="noopener">Open-Meteo</a>; <a href="https://doi.org/10.5270/ESA-c5d3d65" target="_blank" rel="noopener">source DOI</a>. Not for terrain clearance.</p>';
-  }else if(state.mode==='atmosphere'){
-    html='<h2>Vertical atmospheric profile</h2><p>'+esc(sourceText())+'</p>';
-    if(state.levels.length)html+='<table class="wind-table"><thead><tr><th>Pressure</th><th>Height (ft)</th><th>Wind (km/h)</th><th>From (°)</th><th>Temp. (°C)</th></tr></thead><tbody>'+state.levels.map(l=>'<tr><td>'+fmt(l.pressureHpa)+' hPa</td><td>'+fmt(l.heightM*FT)+'</td><td>'+fmt(l.windMps*3.6)+'</td><td>'+fmt(l.windDir)+'</td><td>'+fmt(l.tempC,1)+'</td></tr>').join('')+'</tbody></table>';
-  }else if(state.mode==='profile'){
-    html='<h2>Flight progression</h2><p>'+ (isDemo()?'This training scenario demonstrates a climb, cruise and descent. No actual aircraft or flight is represented.':'Live altitude samples are recorded from the provider during this session. Start automatic refresh or use Refresh live to add observations.')+'</p>';
-  }else{
-    html='<h2>'+esc(a.name)+'</h2><p>Choose an approximate reference airframe. The wing uses a symmetric NACA-style thickness profile, not proprietary manufacturer geometry.</p><label for="detail-airframe">Reference model </label><select id="detail-airframe" class="secondary">'+Object.entries(AIRCRAFT).map(([k,m])=>'<option value="'+k+'" '+(k===state.model?'selected':'')+'>'+esc(m.name)+'</option>').join('')+'</select>'+grid([['Length',a.length+' m'],['Wingspan',a.span+' m'],['Wing area',a.area+' m²'],['Fuselage diameter',a.diameter+' m'],['Approx. sweep',a.sweep+'°'],['Engines',a.engines]]);
+function profile() {
+  const { g, w, h } = canvasSize($('profile')),
+    pts = S.sim ? Array.from({ length: 101 }, (_, i) => demoFlight(i / 100)) : S.history;
+  if (!pts.length) return;
+  const t0 = Date.parse(pts[0].observedAt),
+    dt = Date.parse(pts.at(-1).observedAt) - t0;
+  const max = Math.max(1000, ...pts.map((f) => f.altM * FT)),
+    min = S.sim ? 0 : Math.max(-2000, Math.min(...pts.map((f) => f.altM * FT)) - 500);
+  const X = (i) =>
+      55 + (w - 90) * (S.sim ? i / 100 : dt ? (Date.parse(pts[i].observedAt) - t0) / dt : 0.5),
+    Y = (v) => h - 76 - ((h - 135) * (v - min)) / (max + 500 - min);
+  g.font = '12px monospace';
+  g.fillStyle = '#a1b6d1';
+  g.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const v = min + ((max + 500 - min) * i) / 4;
+    g.fillText(num(v), 49, Y(v) + 4);
+    g.strokeStyle = '#284154';
+    g.beginPath();
+    g.moveTo(55, Y(v));
+    g.lineTo(w - 35, Y(v));
+    g.stroke();
   }
-  $('details').innerHTML=html;
-  $('terrain-refresh')?.addEventListener('click',()=>fetchTerrain(true));
-  $('detail-airframe')?.addEventListener('change',e=>selectModel(e.target.value));
+  g.beginPath();
+  g.strokeStyle = '#55e4cf';
+  g.lineWidth = 2;
+  pts.forEach((f, i) => g.lineTo(X(i), Y(f.altM * FT)));
+  g.stroke();
+  g.fillStyle = '#55e4cf';
+  for (const [i, f] of pts.entries())
+    if (!S.sim || i === Math.round(S.flight.progress * 100)) {
+      g.beginPath();
+      g.arc(X(i), Y(f.altM * FT), 4, 0, 7);
+      g.fill();
+    }
+  g.textAlign = 'left';
+  g.fillText(S.sim ? 'JFK' : new Date(t0).toISOString().slice(11, 19), 55, h - 54);
+  g.textAlign = 'right';
+  g.fillText(S.sim ? 'SFO' : new Date(t0 + dt).toISOString().slice(11, 19), w - 35, h - 54);
 }
-function drawProfile(){
-  const c=$('profile-chart'),rect=c.getBoundingClientRect();if(!rect.width||!rect.height)return;
-  const dpr=Math.min(devicePixelRatio,2);c.width=rect.width*dpr;c.height=rect.height*dpr;
-  const g=c.getContext('2d');g.scale(dpr,dpr);const W=rect.width,H=rect.height,left=43,right=12,top=12,bottom=30;
-  const points=isDemo()?Array.from({length:101},(_,i)=>({x:i/100,alt:demoFlight(i/100,state.model).altM*FT})):state.history.map((p,i)=>({x:state.history.length===1?.5:i/(state.history.length-1),alt:p.altM*FT}));
-  const max=Math.max(40000,...points.map(p=>p.alt));const X=x=>left+x*(W-left-right),Y=y=>H-bottom-y/max*(H-top-bottom);
-  g.font='10px system-ui';g.strokeStyle='#244356';g.fillStyle='#9bb6c7';g.textAlign='right';
-  for(let i=0;i<=4;i++){let y=max*i/4;g.beginPath();g.moveTo(left,Y(y));g.lineTo(W-right,Y(y));g.stroke();g.fillText(fmt(y/1000,1)+'k',left-6,Y(y)+3);}
-  if(points.length){g.beginPath();points.forEach((p,i)=>i?g.lineTo(X(p.x),Y(p.alt)):g.moveTo(X(p.x),Y(p.alt)));g.lineTo(X(points.at(-1).x),Y(0));g.lineTo(X(points[0].x),Y(0));g.closePath();g.fillStyle='#37b7cf28';g.fill();
-    g.beginPath();points.forEach((p,i)=>i?g.lineTo(X(p.x),Y(p.alt)):g.moveTo(X(p.x),Y(p.alt)));g.strokeStyle='#79e6e9';g.lineWidth=2;g.stroke();
-    const p=isDemo()?{x:state.progress,alt:state.flight.altM*FT}:points.at(-1);g.beginPath();g.arc(X(p.x),Y(p.alt),5,0,Math.PI*2);g.fillStyle='#aafaff';g.fill();}
-  g.fillStyle='#9bb6c7';g.textAlign='left';g.fillText(isDemo()?'Departure':'First observation',left,H-6);g.textAlign='right';g.fillText(isDemo()?'Arrival':'Latest observation',W-right,H-6);
-  set('profile-caption',isDemo()?'Altitude in thousands of feet · simulated flight progress':'Altitude in thousands of feet · observations in collection order');
+async function draw(reset = false) {
+  const mode = S.mode,
+    flat = mode === 'map',
+    chart = mode === 'profile',
+    aircraft = mode === 'flow';
+  $('map').hidden = !flat;
+  $('scene').hidden = flat || chart;
+  $('profile').hidden = !chart;
+  $('maphead').hidden = !flat;
+  $('sceneTools').hidden = !aircraft;
+  $('maptools').hidden = chart;
+  $('plus').hidden = $('minus').hidden = !flat;
+  if (view) view.active = false;
+  $('scene').style.visibility = 'hidden';
+  let msg = '';
+  const captions = {
+    map: S.sim ? 'Simulated route · Natural Earth' : 'Natural Earth · dashed line shows track direction',
+    profile: S.sim
+      ? 'Demo altitude (ft)'
+      : 'Altitude (ft) · ' + S.history.length + ' observations · UTC',
+    earth: 'Natural Earth · observed trail in amber',
+    terrain: 'Copernicus DEM via Open-Meteo · 8× relief',
+    flow:
+      'Approximate ' +
+      AIRCRAFT[S.model].name +
+      ' · illustrative ' +
+      (selectedMode === 'flow' ? 'flow' : 'pressure'),
+    atmosphere: 'Forecast winds · relative arrow lengths',
+  };
+  text('legend', captions[mode]);
+  if (flat) map.draw(S, reset);
+  else if (!S.flight) msg = 'Select an active flight first.';
+  else if (chart) profile();
+  else if (mode === 'terrain' && !S.terrain) msg = 'Elevation grid unavailable or loading.';
+  else if (mode === 'atmosphere' && !S.levels.length)
+    msg = 'No vertical forecast available. Try Fetch weather.';
+  else {
+    try {
+      if (!view && !badGL) {
+        const { SceneView } = await import('./scene.js');
+        if (mode !== S.mode) return;
+        view ??= new SceneView($('scene'));
+      }
+      if (badGL) throw Error('no GL');
+      view.view(aircraft ? selectedMode : mode, S, reset);
+      $('scene').style.visibility = 'visible';
+    } catch {
+      badGL = true;
+      msg = '3D needs WebGL 2. The live map, profile and airfoil still work.';
+    }
+  }
+  $('empty').hidden = !msg;
+  text('empty', msg);
 }
-async function api(path,params){const res=await fetch('/api/'+path+'?'+new URLSearchParams(params),{signal:AbortSignal.timeout(30000)});const data=await res.json();if(!res.ok)throw Error(data.error||'Request failed');return data}
-function clearWeather(){state.weather=isDemo()?demoWeather(state.flight.altM):{...isa(state.flight.altM),source:'ISA standard atmosphere'};state.levels=isDemo()?demoLevels():[];state.weatherKey=null}
-function currentKey(){const f=state.flight;return f.lat.toFixed(3)+','+f.lon.toFixed(3)+','+f.altM.toFixed(0)}
-async function fetchWeather(){
-  const f={...state.flight},seq=++state.fetchSeq,key=currentKey();setBusy('weather-button',true);notice('Requesting upper-air forecast…');
-  try{const data=await api('weather',{lat:f.lat,lon:f.lon,alt:f.altM});if(seq!==state.fetchSeq||key!==currentKey())return;
-    state.levels=data.levels;state.weather=data.sample||{...isa(f.altM),source:'ISA standard atmosphere'};state.weatherKey=key;
-    notice(data.sample?'Forecast updated for the current position.':'Forecast levels loaded, but altitude is outside the valid range. ISA fallback.',!data.sample);render(false);
-  }catch(e){if(seq!==state.fetchSeq)return;notice('Weather not updated: '+e.message,true)}
-  finally{if(seq===state.fetchSeq)setBusy('weather-button',false)}
+function setMode(mode) {
+  S.mode = mode;
+  document.querySelectorAll('[data-mode]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.mode === mode);
+    b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  });
+  draw(true);
+  if (mode === 'terrain' && S.flight) loadTerrain();
 }
-async function fetchTerrain(force=false){
-  const f={...state.flight};
-  if(!force&&state.terrain&&distanceKm(f,state.terrain)<18)return;
-  const seq=++state.terrainSeq,key=currentKey();notice('Requesting Copernicus elevation samples…');
-  try{const t=await api('terrain',{lat:f.lat,lon:f.lon});if(seq!==state.terrainSeq||key!==currentKey())return;state.terrain=t;notice('Terrain updated from Copernicus DEM.');render(false)}
-  catch(e){if(seq===state.terrainSeq)notice('Terrain not updated: '+e.message,true)}
+async function forecast() {
+  const f = S.flight;
+  if (!f) return;
+  const n = ++weatherSeq;
+  lastWeather = Date.now();
+  $('forecast').disabled = true;
+  text('forecastTime', 'Loading upper-air forecast…');
+  try {
+    const d = await api('weather', { lat: f.lat, lon: f.lon, alt: f.altM });
+    if (n !== weatherSeq) return;
+    weather = d.sample;
+    wxPoint = f;
+    S.levels = d.levels;
+    render();
+  } catch {
+    if (n === weatherSeq)
+      text(
+        'forecastTime',
+        weather?.validAt
+          ? 'Previous forecast · ' + weather.validAt
+          : 'Forecast unavailable · standard atmosphere',
+      );
+  } finally {
+    if (n === weatherSeq) $('forecast').disabled = false;
+  }
 }
-function selectModel(type){if(!AIRCRAFT[type])return;state.model=type;if(isDemo())state.flight=demoFlight(state.progress,type);render(true)}
-function switchMode(mode){if(!VIEWS[mode])return;state.mode=mode;document.querySelectorAll('#navigation button').forEach(b=>{b.classList.toggle('active',b.dataset.mode===mode);b.setAttribute('aria-pressed',b.dataset.mode===mode?'true':'false')});render(true);if(mode==='terrain')fetchTerrain();}
-function scrub(p){
-  state.progress=p;state.flight=demoFlight(p,state.model);if(state.terrain&&distanceKm(state.flight,state.terrain)>24)state.terrain=null;
-  if(!state.terrain&&distanceKm(state.flight,bundledTerrain)<18)state.terrain=bundledTerrain;
-  if(state.weatherKey!==currentKey())clearWeather();render(false,state.mode!=='aircraft'&&state.mode!=='pressure');
+async function loadTerrain() {
+  const f = S.flight;
+  if (!f || (S.terrain && distanceKm(f, S.terrain) < 25)) return;
+  const n = ++terrainSeq;
+  S.terrain = null;
+  draw();
+  try {
+    const d = await api('terrain', { lat: f.lat, lon: f.lon });
+    if (n !== terrainSeq) return;
+    S.terrain = d;
+    draw(true);
+  } catch {
+    if (n === terrainSeq) warn('Terrain service unavailable. Select another view or retry later.');
+  }
 }
-let lookupSeq=0;
-async function lookup(q,refresh=false,sample=false,autoTrack=false){
-  q=q.trim();if(!q&&!sample)return;const seq=++lookupSeq;setBusy('search-button',true);setBusy('refresh',true);setBusy('live-sample',true);notice(sample?'Finding a currently airborne commercial flight in the northeastern US…':'Searching live aircraft states…');
-  try{
-    const f=sample?await api('live-sample',{}):await api('flight',{q});if(seq!==lookupSeq)return;
-    if(!refresh||state.flight.icao24!==f.icao24){state.history=[];state.playing=autoTrack;}
-    state.flight=f;state.liveQuery=f.icao24||q;if(sample)$('flight-query').value=f.callsign||f.icao24;state.model=MULTI[f.type]||'GENERIC';state.fetchSeq++;state.terrainSeq++;setBusy('weather-button',false);
-    if(!state.history.some(p=>p.observedAt===f.observedAt&&p.lat===f.lat&&p.lon===f.lon))state.history.push(f);
-    if(state.history.length>240)state.history.shift();if(!state.terrain||distanceKm(f,state.terrain)>24)state.terrain=null;clearWeather();
-    notice('Aircraft found. Flight state is from OpenSky; model and registration are referenced when available.');render(!refresh);await fetchWeather();if(state.mode==='terrain')await fetchTerrain();
-  }catch(e){if(seq===lookupSeq)notice('Flight not updated: '+e.message,true)}
-  finally{if(seq===lookupSeq){setBusy('search-button',false);setBusy('refresh',false);setBusy('live-sample',false)}}
+function clearFlight() {
+  searching = false;
+  ++weatherSeq;
+  ++terrainSeq;
+  S.history = [];
+  S.levels = [];
+  S.terrain = null;
+  weather = null;
+  wxPoint = null;
+  S.model = 'GENERIC';
+  S.paused = false;
+  S.sim = false;
+  polling = false;
 }
-function resetDemo(){
-  ++lookupSeq;++state.fetchSeq;++state.terrainSeq;setBusy('search-button',false);setBusy('weather-button',false);setBusy('refresh',false);setBusy('live-sample',false);
-  state.progress=.64;state.model='B738';state.flight=demoFlight();state.terrain=bundledTerrain;state.history=[];state.liveQuery=null;state.playing=false;clearWeather();notice('Demo flight · no tracking connection required.');render(true);
+function update(f, reset) {
+  if (!reset && Date.parse(f.observedAt) <= Date.parse(S.flight.observedAt)) return;
+  S.flight = f;
+  S.history.push(f);
+  if (S.history.length > 360) S.history.shift();
+  if (reset || (S.model === 'GENERIC' && f.type)) S.model = models[f.type] || 'GENERIC';
+  if (wxPoint && (distanceKm(f, wxPoint) > 50 || Math.abs(f.altM - wxPoint.altM) > 450)) {
+    weather = null;
+    S.levels = [];
+    wxPoint = null;
+  }
+  render(reset);
+  if (reset || Date.now() - lastWeather > 120000 || (!weather && Date.now() - lastWeather > 45000))
+    forecast();
+  if (S.mode === 'terrain') loadTerrain();
 }
-$('flight-search').addEventListener('submit',e=>{e.preventDefault();lookup($('flight-query').value)});
-$('demo-button').addEventListener('click',resetDemo);$('live-sample').addEventListener('click',()=>lookup('',false,true,true));$('refresh').addEventListener('click',()=>lookup(state.liveQuery,true));$('weather-button').addEventListener('click',fetchWeather);
-$('navigation').addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(b)switchMode(b.dataset.mode)});
-$('airframe').addEventListener('change',e=>selectModel(e.target.value));$('reset-view').addEventListener('click',()=>scene?.reset(state));
-$('progress').addEventListener('input',e=>{state.playing=false;scrub(Number(e.target.value)/1000)});
-$('play').addEventListener('click',()=>{state.playing=!state.playing;if(state.playing&&isDemo()&&state.progress>=1)scrub(0);render(false,false);if(state.playing&&!isDemo())lookup(state.liveQuery,true)});
-setInterval(()=>{if(state.playing&&isDemo()){const p=Math.min(1,state.progress+.003);if(p===1)state.playing=false;scrub(p)}},500);
-setInterval(()=>{if(state.playing&&!isDemo()&&!$('refresh').disabled)lookup(state.liveQuery,true)},120000);
-setInterval(()=>{if(!isDemo())render(false,false)},15000);
-function connectivity(){set('connection',navigator.onLine?'Online':'Offline');$('status-dot').style.background=navigator.onLine?'#73d3ab':'#f2a75a';}
-window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity);window.addEventListener('resize',()=>{if(state.mode==='profile')drawProfile()});connectivity();
-notice('Demo route · real geographic boundaries and bundled Copernicus elevation samples.');render(true);
-const launch=new URLSearchParams(location.search);
-if(launch.get('live')==='1')lookup('',false,true,true);
-else if(launch.get('flight')){$('flight-query').value=launch.get('flight').slice(0,12);lookup($('flight-query').value,false,false,true);}
+function choose(f) {
+  const n = ++seq;
+  clearFlight();
+  warn('');
+  if (document.activeElement !== $('query')) $('query').value = '';
+  lastPoll = Date.now();
+  update(f, true);
+  if (!f.type)
+    api('aircraft', { id: f.icao24 })
+      .then((a) => {
+        if (n !== seq || !a.type) return;
+        S.flight = { ...S.flight, ...a };
+        if (S.model === 'GENERIC') S.model = models[a.type] || 'GENERIC';
+        render(false, false);
+      })
+      .catch(() => {});
+}
+async function track(q, kind = 'auto') {
+  if (!q.trim()) return;
+  const n = ++seq;
+  searching = true;
+  polling = false;
+  warn('Searching position feeds for ' + q + '…');
+  try {
+    const f = await api('flight', { q, kind });
+    if (n === seq) {
+      choose(f);
+      $('query').value = kind === 'hex' ? 'hex:' + q : q;
+      setMode('map');
+    }
+  } catch (e) {
+    if (n === seq) warn(e.message + (S.flight ? ' Previous selection retained.' : ''));
+  } finally {
+    if (n === seq) searching = false;
+  }
+}
+async function refresh() {
+  if (S.sim || !S.flight) return traffic(true);
+  if (polling || searching) return;
+  polling = true;
+  const n = seq;
+  lastPoll = Date.now();
+  try {
+    const f = await api('flight', { q: S.flight.icao24, kind: 'hex' });
+    if (n !== seq) return;
+    if ($('notice').textContent.startsWith('Last position retained.')) warn('');
+    update(
+      {
+        ...S.flight,
+        ...f,
+        type: f.type || S.flight.type,
+        registration: f.registration || S.flight.registration,
+      },
+      false,
+    );
+  } catch (e) {
+    if (n === seq) warn('Last position retained. ' + e.message);
+  } finally {
+    if (n === seq) polling = false;
+  }
+}
+function next() {
+  const options = S.traffic.filter((f) => age(f) < 120 && f.icao24 !== S.flight?.icao24);
+  if (!options.length) return traffic(true);
+  const a = options[Math.floor(Math.random() * options.length)];
+  choose(a);
+  setMode('map');
+}
+async function traffic(pick = false) {
+  const n = ++trafficSeq,
+    start = seq;
+  lastTraffic = Date.now();
+  text('count', '…');
+  try {
+    const d = await api('traffic', { region: $('region').value });
+    if (n !== trafficSeq) return;
+    S.traffic = d.flights;
+    $('region').value = d.region;
+    text('count', S.traffic.length);
+    if (start === seq && pick && S.traffic.length) {
+      const preferred =
+        S.traffic.find(
+          (f) =>
+            f.lon > -80 &&
+            f.lon < -71 &&
+            f.lat > 38 &&
+            f.lat < 44 &&
+            /^(JBU|AAL|DAL|UAL)/.test(f.callsign),
+        ) || S.traffic[0];
+      choose(preferred);
+      setMode('map');
+    } else if (S.mode === 'map') draw();
+  } catch (e) {
+    if (n !== trafficSeq) return;
+    text('count', '—');
+    if (!S.flight || pick) warn(e.message + ' Search a specific flight or choose Demo flight.');
+  }
+}
+function demo(p = 0.64) {
+  S.flight = demoFlight(p, S.model);
+  S.history = S.route.slice(0, Math.floor(100 * p) + 1);
+  weather = demoWeather(S.flight.altM);
+  S.levels = [];
+  $('progress').value = p * 1000;
+  if (distanceKm(S.flight, terrainExample) < 24) S.terrain = terrainExample;
+  else if (S.terrain && distanceKm(S.flight, S.terrain) > 35) S.terrain = null;
+  render(false);
+}
+function open(title, html) {
+  text('dialogTitle', title);
+  $('body').innerHTML = html;
+  $('drawer').showModal();
+}
+function about() {
+  open(
+    'Sources and limits',
+    '<p>Search an active flight by airline and number, operating callsign, registration or ICAO24 address. For ambiguous six-character identifiers use <b>hex:</b> before the address. Codeshares, changed callsigns and gaps in coverage can prevent matches.</p><p><a href="https://openskynetwork.github.io/opensky-api/rest.html">OpenSky</a> and <a href="https://adsb.lol">adsb.lol</a> provide positions. <a href="https://www.adsbdb.com/">adsbdb</a> supplies airline and aircraft metadata. The worldwide map displays a sample of up to 950 airborne flights, with regional filters. The selected aircraft refreshes every 20 seconds while visible. A blue aircraft is another recent report. Dashed lines show direction, solid trails join session observations.</p><p>Altitude uses geometric height where supplied and otherwise barometric altitude. The aircraft phase is estimated from vertical speed. Wind and pressure use <a href="https://open-meteo.com/">Open-Meteo</a> forecasts interpolated in height. Terrain uses Copernicus DEM GLO-90 via Open-Meteo. The 3D airframes use approximate reference geometry.</p><p>The symmetric Joukowski section solves steady potential flow with the Kutta condition. The angle and shape are adjustable assumptions. Pressure coefficient is dimensionless. The blue-to-red scale clips values outside its endpoints. The speed animation is slowed for visibility. Results omit shocks, viscosity and stall. The 3D flow and colors are illustrative. Unsuitable for operational navigation.</p>',
+  );
+}
+$('browse').onclick = () => {
+  open(
+    'Airborne flights',
+    '<input id="filter" aria-label="Filter callsigns" placeholder="Filter callsigns"><div id="list"></div>',
+  );
+  const fill = () => {
+    const list = $('list');
+    list.replaceChildren();
+    for (const f of S.traffic.filter(
+      (f) => age(f) < 120 && f.callsign.includes($('filter').value.toUpperCase().trim()),
+    )) {
+      const b = document.createElement('button');
+      b.textContent = f.callsign + '    ' + num(f.altM * FT) + ' ft    ' + num(speed(f)) + ' km/h';
+      b.onclick = () => {
+        $('drawer').close();
+        choose(f);
+      };
+      list.append(b);
+    }
+    if (!list.children.length)
+      list.textContent = 'No matches in this sample. Use Track flight for worldwide search.';
+  };
+  $('filter').oninput = fill;
+  fill();
+};
+$('help').onclick = $('sources').onclick = about;
+$('close').onclick = () => $('drawer').close();
+$('copy').onclick = async () => {
+  const url = location.origin + '/?' + (S.sim ? 'demo=1' : 'hex=' + S.flight.icao24);
+  try {
+    await navigator.clipboard.writeText(url);
+    warn('Tracking link copied. Site access is required.');
+    setTimeout(() => {
+      if ($('notice').textContent.startsWith('Tracking link copied.')) warn('');
+    }, 3200);
+  } catch {
+    warn(url);
+  }
+};
+$('search').onsubmit = (e) => {
+  e.preventDefault();
+  const q = $('query').value.trim();
+  if (/^hex:/i.test(q)) track(q.slice(4), 'hex');
+  else track(q);
+};
+$('modes').onclick = (e) => {
+  const b = e.target.closest('[data-mode]');
+  if (b) setMode(b.dataset.mode);
+};
+$('region').onchange = () => traffic(true);
+$('newFlight').onclick = next;
+$('plus').onclick = () => map.zoom(1.55);
+$('minus').onclick = () => map.zoom(1 / 1.55);
+$('center').onclick = () => (S.mode === 'map' ? map.center() : draw(true));
+$('expand').onclick = () => document.querySelector('.world').classList.toggle('big');
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') document.querySelector('.world').classList.remove('big');
+});
+$('airframe').onchange = (e) => {
+  S.model = e.target.value;
+  draw(true);
+};
+$('layer').onclick = () => {
+  selectedMode = selectedMode === 'flow' ? 'pressure' : 'flow';
+  text('layer', selectedMode === 'flow' ? 'Pressure colors' : 'Airflow');
+  draw(true);
+};
+$('demo').onclick = () => {
+  if (S.sim) {
+    ++seq;
+    S.sim = false;
+    S.flight = null;
+    clearFlight();
+    render();
+    traffic(true);
+    return;
+  }
+  ++seq;
+  clearFlight();
+  S.sim = true;
+  S.model = 'B738';
+  S.paused = true;
+  warn('');
+  $('query').value = '';
+  demo();
+  setMode('map');
+};
+$('progress').oninput = (e) => {
+  S.paused = true;
+  demo(+e.target.value / 1000);
+};
+$('progress').onchange = () => {
+  if (S.mode === 'terrain') loadTerrain();
+};
+$('forecast').onclick = forecast;
+$('refresh').onclick = () => (S.sim ? demo() : refresh());
+$('pause').onclick = () => {
+  S.paused = !S.paused;
+  render(false, false);
+  if (!S.paused && !S.sim) refresh();
+};
+new ResizeObserver(() => draw()).observe($('stage'));
+setInterval(() => {
+  clock();
+  if (document.hidden || S.sim) return;
+  if (!S.paused && S.flight && Date.now() - lastPoll >= 20000) refresh();
+  if (!searching && Date.now() - lastTraffic >= 90000)
+    traffic(!S.flight && !$('query').value && !args.has('flight') && !args.has('hex'));
+}, 1000);
+setInterval(() => {
+  if (S.sim && !S.paused) {
+    const p = Math.min(1, S.flight.progress + 0.003);
+    if (p === 1) S.paused = true;
+    demo(p);
+  }
+}, 500);
+const args = new URLSearchParams(location.search);
+render(true);
+if (args.has('demo')) $('demo').click();
+else if (args.has('hex') || args.has('flight')) {
+  track(args.get('hex') || args.get('flight') || '', args.has('hex') ? 'hex' : 'auto');
+  traffic();
+} else traffic(true);

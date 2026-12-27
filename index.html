@@ -1,76 +1,189 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#07131e"><title>AEROVISION | Flight explorer</title></head>
-<body>
-<div id="app">
-  <header class="header">
-    <a class="brand" href="./"><span class="brand-mark">△</span><span>AERO<span class="accent">VISION</span><small>OPEN FLIGHT LAB</small></span></a>
-    <form id="flight-search" class="search"><label class="sr-only" for="flight-query">Flight number, callsign or registration</label><input id="flight-query" autocomplete="off" maxlength="12" placeholder="Flight number / aircraft ID" required><button type="submit" id="search-button">Find flight <span>↗</span></button></form>
-    <button id="demo-button" class="secondary">Demo flight</button>
-    <div class="connect"><span id="status-dot"></span><span id="connection">Online</span></div>
-  </header>
-  <aside class="sidebar">
-    <div class="side-label">EXPLORE</div>
-    <nav aria-label="Explorer modes" id="navigation">
-      <button data-mode="earth" class="active"><span>◎</span> Earth navigation</button>
-      <button data-mode="flow"><span>≋</span> Aerodynamic view</button>
-      <button data-mode="pressure"><span>◐</span> Pressure view</button>
-      <button data-mode="atmosphere"><span>☁</span> Atmospheric view</button>
-      <button data-mode="terrain"><span>△</span> Terrain</button>
-      <button data-mode="profile"><span>⌁</span> Flight profile</button>
-      <button data-mode="aircraft"><span>✈</span> Aircraft explorer</button>
-    </nav>
-    <div class="side-bottom">
-      <div class="side-label">AIRCRAFT MODEL</div>
-      <label class="sr-only" for="airframe">Aircraft model</label>
-      <select id="airframe"><option value="B738">Boeing 737-800</option><option value="A320">Airbus A320</option><option value="B789">Boeing 787-9</option><option value="GENERIC">Generic twinjet</option></select>
-      <p id="model-note">Approximate geometry</p>
-      <a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky Network ↗</a>
-      <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo ↗</a>
-      <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth ↗</a>
-      <span class="version">v0.1.0 · MIT</span>
-    </div>
-  </aside>
-  <main>
-    <section class="flight-heading">
-      <div><div class="eyebrow">YOUR FLIGHT</div><h1 id="flight-title">AV DEMO</h1><div id="route-label" class="route"></div></div>
-      <div class="flight-actions"><span id="flight-badge" class="badge demo">SIMULATION</span><button id="live-sample" class="secondary live-sample">Track live aircraft</button><button id="refresh" class="secondary" hidden>Refresh live</button><button id="weather-button" class="secondary">Fetch weather</button></div>
-    </section>
-    <div id="notice" role="status" aria-live="polite"></div>
-    <div class="workspace">
-      <section class="visual-panel">
-        <div class="panel-top"><div><h2 id="view-title">Earth navigation</h2><p id="view-desc"></p></div><button id="reset-view" class="icon-button" title="Reset camera" aria-label="Reset camera">⟳</button></div>
-        <div id="viewport"><div id="scene" aria-label="Interactive 3D visualization"></div><div id="profile-panel" hidden><canvas id="profile-chart"></canvas><p id="profile-caption"></p></div><div id="webgl-error" hidden>3D rendering requires WebGL. Flight data and charts remain available.</div><div class="view-overlay" id="view-overlay"></div><div class="view-tools" id="view-tools">Drag to rotate · Scroll or pinch to zoom</div></div>
-        <div id="visual-footer" class="visual-footer"></div>
-      </section>
-      <section class="data-panel">
-        <div class="data-header"><h2>Flight telemetry</h2><span id="phase" class="chip">CRUISE</span></div>
-        <div class="metrics">
-          <div class="metric"><label>Altitude</label><div><b id="altitude">—</b> <small>ft</small></div><span id="alt-kind"></span></div>
-          <div class="metric"><label>Ground speed</label><div><b id="gs">—</b> <small>km/h</small></div><span id="track"></span></div>
-          <div class="metric"><label>Vertical speed</label><div><b id="vs">—</b> <small>ft/min</small></div></div>
-          <div class="metric"><label>Coordinates</label><div class="coords" id="coords">—</div><span id="obs-time"></span></div>
-        </div>
-        <div class="data-header atmosphere-head"><h2>Atmosphere</h2><span id="weather-badge" class="badge">DEMO</span></div>
-        <div class="metrics weather-metrics">
-          <div class="metric"><label>Outside temp.</label><div><b id="temp">—</b> <small>°C</small></div></div>
-          <div class="metric"><label>Ambient pressure</label><div><b id="pressure">—</b> <small>hPa</small></div></div>
-          <div class="metric"><label>Wind (from)</label><div><b id="wind">—</b> <small>km/h</small></div><span id="wind-direction"></span></div>
-          <div class="metric"><label>Est. Mach</label><div><b id="mach">—</b></div><span>True airspeed estimate</span></div>
-        </div>
-        <div class="extra"><span>Estimated dynamic pressure</span><b id="dynamic">—</b></div>
-        <div class="extra"><span>Air density</span><b id="density">—</b></div>
-        <p class="source-note" id="weather-source"></p>
-      </section>
-    </div>
-    <section class="timeline" id="timeline">
-      <div class="timeline-top"><button id="play" class="play" aria-label="Play simulated flight">▶</button><div><h2>Dynamic flight</h2><p id="timeline-desc">Simulated route replay</p></div><b id="progress-label">64%</b></div>
-      <label class="sr-only" for="progress">Demo flight progress</label><input id="progress" type="range" min="0" max="1000" step="1" value="640">
-      <div class="ticks"><span>Departure</span><span>Climb</span><span>Cruise</span><span>Descent</span><span>Arrival</span></div>
-    </section>
-    <section id="details" class="details"></section>
-    <footer>Educational visualization only. Not for operational navigation, safety decisions, turbulence prediction or flight control.</footer>
-  </main>
-</div>
-<script type="module" src="/src/main.js"></script>
-</body></html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#080e17" />
+    <title>Aerovision | Flight tracker & airfoil lab</title>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="brand" href="./" aria-label="Aerovision home"
+          ><svg width="37" height="36" viewBox="0 0 40 36" fill="#52e2d3">
+            <path d="M1 28 19 3h5L11 28zm13 0 9-14 4 6-5 8zm12-1 3-5 6 8z" /></svg
+          >AERO<b>VISION</b></a
+        >
+        <form id="search">
+          <span data-i="search"></span
+          ><input
+            aria-label="Flight number, registration or aircraft ID"
+            placeholder="Flight number, callsign or registration"
+            id="query"
+            maxlength="16"
+            autocomplete="off"
+            spellcheck="false"
+            required
+          /><button>Track flight</button>
+        </form>
+        <div class="clock"><span data-i="clock"></span><time id="utc"></time></div>
+        <button id="help" class="icon" aria-label="About the data" data-i="info"></button>
+      </div>
+    </header>
+    <main>
+      <div class="controls">
+        <nav id="modes" aria-label="Visualization">
+          <button data-mode="map" class="on"><span data-i="map"></span>Live map</button>
+          <button data-mode="earth"><span data-i="earth"></span>Globe</button>
+          <button data-mode="flow"><span data-i="plane"></span>Aircraft</button>
+          <button data-mode="terrain"><span data-i="terrain"></span>Terrain</button>
+          <button data-mode="atmosphere"><span data-i="wind"></span>Atmosphere</button>
+          <button data-mode="profile"><span data-i="chart"></span>Profile</button>
+        </nav>
+        <button id="demo">Demo flight</button>
+      </div>
+      <div id="notice" role="status" hidden></div>
+      <div class="grid">
+        <section class="panel world">
+          <div id="stage">
+            <canvas id="map" aria-label="Interactive aircraft map"></canvas>
+            <div id="scene" hidden></div>
+            <canvas id="profile" hidden></canvas>
+            <div id="maptools">
+              <button id="plus" aria-label="Zoom in" data-i="plus"></button
+              ><button id="minus" aria-label="Zoom out" data-i="minus"></button
+              ><button id="center" aria-label="Recenter" data-i="target"></button>
+            </div>
+            <div id="maphead">
+              <label
+                ><span class="pulse"></span
+                ><select aria-label="Live traffic region" id="region">
+                  <option value="World">Worldwide</option>
+                  <option value="America">Northeast US</option>
+                  <option value="Europe">Central Europe</option>
+                  <option value="Africa">East Africa</option>
+                  <option value="Asia">South China</option>
+                  <option value="Pacific">East Australia</option>
+                  <option value="Gulf">Persian Gulf</option>
+                  <option value="Brazil">SE Brazil</option>
+                </select></label
+              ><button id="browse">Flights <span id="count"></span></button>
+            </div>
+            <div id="sceneTools" hidden>
+              <select id="airframe" aria-label="Reference geometry">
+                <option value="B738">737-800</option>
+                <option value="A320">A320</option>
+                <option value="B789">787-9</option>
+                <option value="GENERIC">Generic jet</option></select
+              ><button id="layer">Pressure colors</button>
+            </div>
+            <div id="empty" hidden></div>
+            <div id="legend"></div>
+            <button id="expand" data-i="expand" aria-label="Expand view"></button>
+          </div>
+          <div class="strip">
+            <span id="position">Requesting real aircraft positions…</span
+            ><button id="newFlight"><span data-i="swap"></span>Next aircraft</button>
+          </div>
+        </section>
+        <section class="panel telemetry">
+          <div class="heading">
+            <span class="label">Selected flight</span><span id="status">Connecting</span>
+          </div>
+          <div class="identity">
+            <div class="jet" data-i="plane"></div>
+            <div>
+              <h1 id="callsign">Searching…</h1>
+              <div id="details">Checking live coverage</div>
+            </div>
+            <button class="icon" data-i="link" aria-label="Copy flight link" id="copy"></button>
+          </div>
+          <div class="metrics" id="metrics"></div>
+          <div class="source">
+            <div id="stamp"></div>
+            <div class="actions">
+              <button id="pause" class="icon" aria-label="Pause tracking" data-i="pause"></button
+              ><button id="refresh" class="icon" aria-label="Refresh now" data-i="refresh"></button>
+            </div>
+          </div>
+          <div id="replay" hidden>
+            <input
+              aria-label="Demo progress"
+              type="range"
+              id="progress"
+              min="0"
+              max="1000"
+              value="640"
+            />
+          </div>
+          <div class="weather">
+            <div class="heading">
+              <h2>Flight conditions</h2>
+              <button id="forecast">Fetch weather</button>
+            </div>
+            <div id="conditions"></div>
+            <small id="forecastTime"></small>
+          </div>
+        </section>
+        <section class="panel lab">
+          <div class="heading">
+            <h2><span data-i="wind"></span>Airfoil simulation</h2>
+            <div class="actions">
+              <select aria-label="Airfoil color field" id="field">
+                <option value="speed">Velocity</option>
+                <option value="cp">Pressure</option></select
+              ><button class="icon" id="freeze" aria-label="Pause animation" data-i="pause"></button>
+            </div>
+          </div>
+          <canvas id="airfoil" aria-label="Computed two-dimensional potential flow"></canvas>
+          <div class="scale">
+            <span id="low"></span><i></i><span id="high"></span><span id="units"></span>
+          </div>
+          <div class="tune">
+            <label
+              >Angle of attack <output id="alphaValue"></output
+              ><input type="range" id="alpha" min="-8" max="10" step=".5" value="4" /></label
+            ><label
+              >Section offset <output id="offsetValue"></output
+              ><input type="range" id="offset" min="4" max="18" value="10" /></label
+            ><label
+              >Flow speed <output id="speedValue"></output
+              ><input type="range" id="speed" min="10" max="100" value="65"
+            /></label>
+          </div>
+          <div class="labfoot">
+            <span id="modelInfo">2D Joukowski · inviscid flow</span
+            ><button id="sync">Use flight speed</button>
+          </div>
+        </section>
+        <section class="panel cp">
+          <div class="heading">
+            <h2>Pressure coefficient</h2>
+            <button
+              id="csv"
+              class="icon"
+              aria-label="Export pressure data as CSV"
+              data-i="download"
+            ></button>
+          </div>
+          <div class="keys"><span>Upper surface</span><span>Lower surface</span></div>
+          <canvas id="plot" aria-label="Pressure coefficient versus chord position"></canvas>
+          <div id="coeff"></div>
+          <small id="validity"></small>
+        </section>
+      </div>
+      <footer>
+        Educational use only. Airfoil geometry and angle are user assumptions.
+        <button id="sources">Sources and limits</button>
+      </footer>
+    </main>
+    <dialog id="drawer">
+      <div class="heading">
+        <h2 id="dialogTitle"></h2>
+        <button id="close" aria-label="Close" data-i="close"></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

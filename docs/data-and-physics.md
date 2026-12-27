@@ -2,13 +2,15 @@
 
 ## Architecture
 
-Browser (Vite + Three.js) → same-origin local Node HTTP API → OpenSky, adsbdb and Open-Meteo. API credentials stay on the server. The server uses short in-memory provider response caches, input validation, request timeouts and a basic local rate limiter. It is bound to loopback intentionally. A public multi-user deployment needs additional infrastructure, distributed quotas, secure credential storage, monitoring and provider agreements.
+Browser (Vite + Three.js) → same-origin local Node HTTP API → OpenSky, adsb.lol, adsbdb and Open-Meteo. API credentials stay on the server. The server uses short in-memory provider response caches, input validation, request timeouts and a basic local rate limiter. It is bound to loopback intentionally. A public multi-user deployment needs additional infrastructure, distributed quotas, secure credential storage, monitoring and provider agreements.
 
 ### API routes
 
 - `GET /api/health`: local health status.
-- `GET /api/live-sample`: fresh airborne commercial aircraft from a bounded northeastern US state-vector query.
-- `GET /api/flight?q=DAL123`: current observed aircraft state, with optional reference type/registration metadata.
+- `GET /api/live-sample`: one recent airborne observation.
+- `GET /api/traffic?region=World` samples up to 950 geographically distributed airline-style callsigns above 2,400 m and faster than 90 m/s. Worldwide discovery tries OpenSky first. If unavailable, discovery switches to a labeled central Europe region via adsb.lol. Regional discovery reverses the provider order. Search is independent of these display filters.
+- `GET /api/aircraft?id=abcdef` queries optional type and registration information.
+- `GET /api/flight?q=DAL123`: latest matching state from adsb.lol with OpenSky fallback. Use `kind=hex` for unambiguous aircraft lookup. The tracker follows that aircraft ID after selection. Duplicate IDs for one callsign require clarification. Both position and altitude are required.
 - `GET /api/weather?lat=41.1&lon=-105.55&alt=10668`: forecast pressure levels, nearest UTC forecast hour, and altitude-interpolated atmospheric sample.
 - `GET /api/terrain?lat=41.1&lon=-105.55`: 81 DEM samples, centered at rounded coordinates.
 
@@ -37,7 +39,17 @@ Pressure-level forecasts supply temperature, wind, pressure and geopotential hei
 
 Use pressure in Pa, absolute temperature in K, R = 287.05 J/(kg·K), gamma = 1.4. These quantities are educational estimates. The baseline ISA model uses the tropospheric lapse rate to 11 km and a constant-temperature layer above it, within its indicated bounds.
 
-## Aircraft, streamlines and pressure
+## Two-dimensional airfoil lab
+
+The solver in `src/solver.js` maps a circle of radius R = 1 + ε centered at −ε through w = z + 1/z. Its trailing edge lies at w = 2. The leading edge lies at −1 − 2ε − 1/(1 + 2ε). The chord c is their separation. The circulation satisfies the Kutta condition.
+
+    Cp = 1 − (local speed / free-stream speed)²
+    Cl = 8π R sin(α) / c
+    q  = ρ V² / 2
+
+We invert the map to evaluate the exterior velocity field and sample 181 points per surface. The plot uses the conventional inverted Cp axis. The CSV preserves unclipped values. The flow animation uses rescaled time. At constant shape and incidence, changing speed changes q while the nondimensional coefficients remain constant. The airspeed estimate uses horizontal velocity and forecast wind. A manual speed is available independently. Results assume steady, inviscid, incompressible flow and become unreliable at high Mach or near stall.
+
+## Three-dimensional aircraft, streamlines and pressure
 
 The reference models are procedurally generated with a lofted fuselage, approximate swept wing and tail surfaces, and illustrative twin turbofans. A symmetric NACA 0012-style thickness function defines the wing cross-sections; actual sweep, camber, twist, structural details and proprietary supercritical wing profiles are not reconstructed. Dimensions are approximate reference figures.
 
@@ -45,7 +57,7 @@ The displayed airflow curves use a heuristic deflection around the body and wing
 
 ## Geography and terrain
 
-Natural Earth 1:110m boundaries are projected onto a sphere using D3 and TopoJSON; these are global geographic outlines for orientation, not surveyed high-resolution maps. Route demo follows great-circle interpolation between real airports; live view displays only observations obtained during that session.
+The flat map uses Natural Earth 1:50m outlines. Natural Earth 1:110m boundaries are projected onto a sphere using D3 and TopoJSON; these are global geographic outlines for orientation, not surveyed high-resolution maps. Route demo follows great-circle interpolation between real airports; live view displays only observations obtained during that session.
 
 Terrain is a 9 × 9 array from the Copernicus DEM GLO-90 (2021) via Open-Meteo, with a 100 km nominal square footprint and ~12.5 km nominal grid spacing. The DEM source resolution is 90 m, but the rendered sampling resolution is much coarser. Relief and the aircraft marker height are exaggerated for visual clarity. The terrain is not an obstacle or clearance database; its vertical datum is not guaranteed to match aircraft altitude datum. There is no terrain avoidance, turbulence forecast or navigation certification.
 
