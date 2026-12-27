@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#07131e"><title>AEROVISION | Flight explorer</title></head>
+<body>
+<div id="app">
+  <header class="header">
+    <a class="brand" href="./"><span class="brand-mark">△</span><span>AERO<span class="accent">VISION</span><small>OPEN FLIGHT LAB</small></span></a>
+    <form id="flight-search" class="search"><label class="sr-only" for="flight-query">Flight number, callsign or registration</label><input id="flight-query" autocomplete="off" maxlength="12" placeholder="Flight number / aircraft ID" required><button type="submit" id="search-button">Find flight <span>↗</span></button></form>
+    <button id="demo-button" class="secondary">Demo flight</button>
+    <div class="connect"><span id="status-dot"></span><span id="connection">Online</span></div>
+  </header>
+  <aside class="sidebar">
+    <div class="side-label">EXPLORE</div>
+    <nav aria-label="Explorer modes" id="navigation">
+      <button data-mode="earth" class="active"><span>◎</span> Earth navigation</button>
+      <button data-mode="flow"><span>≋</span> Aerodynamic view</button>
+      <button data-mode="pressure"><span>◐</span> Pressure view</button>
+      <button data-mode="atmosphere"><span>☁</span> Atmospheric view</button>
+      <button data-mode="terrain"><span>△</span> Terrain</button>
+      <button data-mode="profile"><span>⌁</span> Flight profile</button>
+      <button data-mode="aircraft"><span>✈</span> Aircraft explorer</button>
+    </nav>
+    <div class="side-bottom">
+      <div class="side-label">AIRCRAFT MODEL</div>
+      <label class="sr-only" for="airframe">Aircraft model</label>
+      <select id="airframe"><option value="B738">Boeing 737-800</option><option value="A320">Airbus A320</option><option value="B789">Boeing 787-9</option><option value="GENERIC">Generic twinjet</option></select>
+      <p id="model-note">Approximate geometry</p>
+      <a href="https://opensky-network.org" target="_blank" rel="noopener">OpenSky Network ↗</a>
+      <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo ↗</a>
+      <a href="https://www.naturalearthdata.com/" target="_blank" rel="noopener">Natural Earth ↗</a>
+      <span class="version">v0.1.0 · MIT</span>
+    </div>
+  </aside>
+  <main>
+    <section class="flight-heading">
+      <div><div class="eyebrow">YOUR FLIGHT</div><h1 id="flight-title">AV DEMO</h1><div id="route-label" class="route"></div></div>
+      <div class="flight-actions"><span id="flight-badge" class="badge demo">SIMULATION</span><button id="refresh" class="secondary" hidden>Refresh live</button><button id="weather-button" class="secondary">Fetch weather</button></div>
+    </section>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div class="workspace">
+      <section class="visual-panel">
+        <div class="panel-top"><div><h2 id="view-title">Earth navigation</h2><p id="view-desc"></p></div><button id="reset-view" class="icon-button" title="Reset camera" aria-label="Reset camera">⟳</button></div>
+        <div id="viewport"><div id="scene" aria-label="Interactive 3D visualization"></div><div id="profile-panel" hidden><canvas id="profile-chart"></canvas><p id="profile-caption"></p></div><div id="webgl-error" hidden>3D rendering requires WebGL. Flight data and charts remain available.</div><div class="view-overlay" id="view-overlay"></div><div class="view-tools" id="view-tools">Drag to rotate · Scroll or pinch to zoom</div></div>
+        <div id="visual-footer" class="visual-footer"></div>
+      </section>
+      <section class="data-panel">
+        <div class="data-header"><h2>Flight telemetry</h2><span id="phase" class="chip">CRUISE</span></div>
+        <div class="metrics">
+          <div class="metric"><label>Altitude</label><div><b id="altitude">—</b> <small>ft</small></div><span id="alt-kind"></span></div>
+          <div class="metric"><label>Ground speed</label><div><b id="gs">—</b> <small>km/h</small></div><span id="track"></span></div>
+          <div class="metric"><label>Vertical speed</label><div><b id="vs">—</b> <small>ft/min</small></div></div>
+          <div class="metric"><label>Coordinates</label><div class="coords" id="coords">—</div><span id="obs-time"></span></div>
+        </div>
+        <div class="data-header atmosphere-head"><h2>Atmosphere</h2><span id="weather-badge" class="badge">DEMO</span></div>
+        <div class="metrics weather-metrics">
+          <div class="metric"><label>Outside temp.</label><div><b id="temp">—</b> <small>°C</small></div></div>
+          <div class="metric"><label>Ambient pressure</label><div><b id="pressure">—</b> <small>hPa</small></div></div>
+          <div class="metric"><label>Wind (from)</label><div><b id="wind">—</b> <small>km/h</small></div><span id="wind-direction"></span></div>
+          <div class="metric"><label>Est. Mach</label><div><b id="mach">—</b></div><span>True airspeed estimate</span></div>
+        </div>
+        <div class="extra"><span>Estimated dynamic pressure</span><b id="dynamic">—</b></div>
+        <div class="extra"><span>Air density</span><b id="density">—</b></div>
+        <p class="source-note" id="weather-source"></p>
+      </section>
+    </div>
+    <section class="timeline" id="timeline">
+      <div class="timeline-top"><button id="play" class="play" aria-label="Play simulated flight">▶</button><div><h2>Dynamic flight</h2><p id="timeline-desc">Simulated route replay</p></div><b id="progress-label">64%</b></div>
+      <label class="sr-only" for="progress">Demo flight progress</label><input id="progress" type="range" min="0" max="1000" step="1" value="640">
+      <div class="ticks"><span>Departure</span><span>Climb</span><span>Cruise</span><span>Descent</span><span>Arrival</span></div>
+    </section>
+    <section id="details" class="details"></section>
+    <footer>Educational visualization only. Not for operational navigation, safety decisions, turbulence prediction or flight control.</footer>
+  </main>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body></html>

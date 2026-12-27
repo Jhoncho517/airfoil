@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {isa,windVector,airData,greatCircle,distanceKm,interpolateAtmosphere} from '../src/physics.js';
+import {demoFlight,ROUTE} from '../src/demo.js';
+const close=(actual,expected,tol=.01)=>assert.ok(Math.abs(actual-expected)<tol,`${actual} vs ${expected}`);
+test('ISA sea-level and cruise pressure, temperature',()=>{const sea=isa(0), cruise=isa(11000);close(sea.pressureHpa,1013.25);close(sea.tempC,15);close(cruise.tempC,-56.5);close(cruise.pressureHpa,226.32,.1);});
+test('meteorological winds from west blow east',()=>{const w=windVector(20,270);close(w.east,20);close(w.north,0)});
+test('tailwind decreases airspeed; absent wind does not invent Mach',()=>{const f={groundMps:240,track:90,altM:10000};const a=airData(f,{...isa(10000),windMps:30,windDir:270});close(a.trueMps,210);assert.ok(a.mach>0&&a.dynamicPa>0);assert.equal(airData(f,isa(10000)).mach,null)});
+test('pressure uses log interpolation, wind direction wraps north',()=>{const a=interpolateAtmosphere([{heightM:9000,pressureHpa:300,tempC:-45,windMps:20,windDir:350},{heightM:11000,pressureHpa:250,tempC:-55,windMps:20,windDir:10}],10000);close(a.pressureHpa,Math.sqrt(300*250));close(a.tempC,-50);assert.ok(a.windDir<.01||a.windDir>359.99);assert.equal(interpolateAtmosphere([],1000),null)});
+test('great circle endpoints, replay altitudes, dateline wrapping',()=>{const a=greatCircle(ROUTE.origin,ROUTE.destination,0),b=greatCircle(ROUTE.origin,ROUTE.destination,1);close(distanceKm(a,ROUTE.origin),0);close(distanceKm(b,ROUTE.destination),0);assert.equal(demoFlight(0).altM,0);close(demoFlight(.5).altM,10668);close(demoFlight(1).altM,0);const p=greatCircle({lat:0,lon:179},{lat:0,lon:-179},.5);close(Math.abs(p.lon),180)});
