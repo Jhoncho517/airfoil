@@ -58,6 +58,21 @@ export async function flight(q){
   const f=matches[0];meta=meta||await metadata(f.icao24);
   return {...f,type:meta?.icao_type||null,aircraft:meta?.type||null,registration:meta?.registration||null,metadataSource:meta?'adsbdb':null};
 }
+// Pick a recent commercial flight, never a synthetic or private-aircraft example.
+export function selectLiveAircraft(states,now=Date.now()){
+  const prefixes=new Set(Object.values(IATA));
+  return (states||[]).map(s=>parseState(s,now)).filter(f=>f&&!f.onGround&&f.altM>3000&&Number.isFinite(f.groundMps)&&f.groundMps>95&&f.ageSec!==null&&f.ageSec<=90&&prefixes.has(f.callsign.slice(0,3))&&/^\w{3}\d/.test(f.callsign)).sort((a,b)=>a.ageSec-b.ageSec||b.altM-a.altM)[0]||null;
+}
+export async function liveSample(){
+  // Fixed northeastern US region, not the passenger's location. A bounding box
+  // uses fewer API credits than the global state feed.
+  const params=new URLSearchParams({lamin:'39',lamax:'44',lomin:'-83',lomax:'-70'});
+  const data=await memo('sky:'+params,45000,async()=>json('https://opensky-network.org/api/states/all?'+params,{headers:await skyHeaders()}));
+  const f=selectLiveAircraft(data.states);
+  if(!f)throw Object.assign(new Error('No fresh airborne commercial aircraft returned for this region. Try again later or enter a known flight identifier.'),{status:404});
+  const meta=await metadata(f.icao24);
+  return {...f,type:meta?.icao_type||null,aircraft:meta?.type||null,registration:meta?.registration||null,metadataSource:meta?'adsbdb':null};
+}
 const LEVELS=[1000,925,850,700,600,500,400,350,300,250,200,150,100];
 export function forecastFromResponse(data,altM,at=Date.now()){
   const h=data.hourly, times=h?.time||[];

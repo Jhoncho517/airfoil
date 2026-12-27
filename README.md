@@ -54,6 +54,8 @@ npm test
 
 ## Using real flight and atmospheric data
 
+Use **Track live aircraft** to immediately select a currently airborne commercial flight in the northeastern United States (no location permission required). The app starts automatic tracking of that aircraft. A direct link with `?live=1` performs the same discovery. Add `?flight=ICAO24` to open a specific currently tracked aircraft.
+
 1. Enter a flight number such as `DL123` or the operating callsign (e.g. `DAL123`), an aircraft registration, or a six-character ICAO24 hexadecimal identifier.
 2. Select **Find flight**. OpenSky supplies available position, altitude, speed, track and vertical rate. Aircraft metadata is queried separately when available. A successful lookup also requests the upper-air forecast.
 3. Switch to Earth, Atmospheric or Terrain views. Select **Fetch weather** or **Fetch terrain here** to update current-position data.

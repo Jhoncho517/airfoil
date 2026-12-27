@@ -42,7 +42,7 @@ function render(reset=false,draw=true){
   set('gs',fmt(Number.isFinite(f.groundMps)?f.groundMps*3.6:null));set('track',Number.isFinite(f.track)?'Track '+fmt(f.track)+'° true':'Track unavailable');
   set('vs',fmt(Number.isFinite(f.verticalMps)?f.verticalMps*FT*60:null));
   set('coords',fmt(f.lat,3)+'°, '+fmt(f.lon,3)+'°');
-  set('obs-time',isDemo()?'Simulated coordinates':f.observedAt?'Observed '+new Date(f.observedAt).toLocaleTimeString():'No position timestamp');
+  set('obs-time',isDemo()?'Simulated coordinates':f.observedAt?'Observed '+new Date(f.observedAt).toLocaleTimeString()+' · '+fmt(age)+'s ago':'No position timestamp');
   const w=state.weather;badge($('weather-badge'),w.source==='demo'?'DEMO':w.source==='Open-Meteo forecast'?'FORECAST':'ISA EST.',w.source==='Open-Meteo forecast'?'live':'demo');
   set('temp',fmt(a.tempC,1));set('pressure',fmt(a.pressureHpa,1));set('wind',fmt(Number.isFinite(a.windMps)?a.windMps*3.6:null));set('wind-direction',Number.isFinite(a.windDir)?fmt(a.windDir)+'° true':'Not available');
   set('mach',fmt(a.mach,2));set('density',fmt(a.density,3)+' kg/m³');set('dynamic',a.dynamicPa==null?'—':fmt(a.dynamicPa/1000,1)+' kPa');set('weather-source',sourceText());
@@ -127,24 +127,24 @@ function scrub(p){
   if(state.weatherKey!==currentKey())clearWeather();render(false,state.mode!=='aircraft'&&state.mode!=='pressure');
 }
 let lookupSeq=0;
-async function lookup(q,refresh=false){
-  q=q.trim();if(!q)return;const seq=++lookupSeq;setBusy('search-button',true);setBusy('refresh',true);notice('Searching live aircraft states…');
+async function lookup(q,refresh=false,sample=false,autoTrack=false){
+  q=q.trim();if(!q&&!sample)return;const seq=++lookupSeq;setBusy('search-button',true);setBusy('refresh',true);setBusy('live-sample',true);notice(sample?'Finding a currently airborne commercial flight in the northeastern US…':'Searching live aircraft states…');
   try{
-    const f=await api('flight',{q});if(seq!==lookupSeq)return;
-    if(!refresh||state.flight.icao24!==f.icao24){state.history=[];state.playing=false;}
-    state.flight=f;state.liveQuery=q;state.model=MULTI[f.type]||'GENERIC';state.fetchSeq++;state.terrainSeq++;setBusy('weather-button',false);
+    const f=sample?await api('live-sample',{}):await api('flight',{q});if(seq!==lookupSeq)return;
+    if(!refresh||state.flight.icao24!==f.icao24){state.history=[];state.playing=autoTrack;}
+    state.flight=f;state.liveQuery=f.icao24||q;if(sample)$('flight-query').value=f.callsign||f.icao24;state.model=MULTI[f.type]||'GENERIC';state.fetchSeq++;state.terrainSeq++;setBusy('weather-button',false);
     if(!state.history.some(p=>p.observedAt===f.observedAt&&p.lat===f.lat&&p.lon===f.lon))state.history.push(f);
     if(state.history.length>240)state.history.shift();if(!state.terrain||distanceKm(f,state.terrain)>24)state.terrain=null;clearWeather();
     notice('Aircraft found. Flight state is from OpenSky; model and registration are referenced when available.');render(!refresh);await fetchWeather();if(state.mode==='terrain')await fetchTerrain();
   }catch(e){if(seq===lookupSeq)notice('Flight not updated: '+e.message,true)}
-  finally{if(seq===lookupSeq){setBusy('search-button',false);setBusy('refresh',false)}}
+  finally{if(seq===lookupSeq){setBusy('search-button',false);setBusy('refresh',false);setBusy('live-sample',false)}}
 }
 function resetDemo(){
-  ++lookupSeq;++state.fetchSeq;++state.terrainSeq;setBusy('search-button',false);setBusy('weather-button',false);setBusy('refresh',false);
+  ++lookupSeq;++state.fetchSeq;++state.terrainSeq;setBusy('search-button',false);setBusy('weather-button',false);setBusy('refresh',false);setBusy('live-sample',false);
   state.progress=.64;state.model='B738';state.flight=demoFlight();state.terrain=bundledTerrain;state.history=[];state.liveQuery=null;state.playing=false;clearWeather();notice('Demo flight · no tracking connection required.');render(true);
 }
 $('flight-search').addEventListener('submit',e=>{e.preventDefault();lookup($('flight-query').value)});
-$('demo-button').addEventListener('click',resetDemo);$('refresh').addEventListener('click',()=>lookup(state.liveQuery,true));$('weather-button').addEventListener('click',fetchWeather);
+$('demo-button').addEventListener('click',resetDemo);$('live-sample').addEventListener('click',()=>lookup('',false,true,true));$('refresh').addEventListener('click',()=>lookup(state.liveQuery,true));$('weather-button').addEventListener('click',fetchWeather);
 $('navigation').addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(b)switchMode(b.dataset.mode)});
 $('airframe').addEventListener('change',e=>selectModel(e.target.value));$('reset-view').addEventListener('click',()=>scene?.reset(state));
 $('progress').addEventListener('input',e=>{state.playing=false;scrub(Number(e.target.value)/1000)});
@@ -155,3 +155,6 @@ setInterval(()=>{if(!isDemo())render(false,false)},15000);
 function connectivity(){set('connection',navigator.onLine?'Online':'Offline');$('status-dot').style.background=navigator.onLine?'#73d3ab':'#f2a75a';}
 window.addEventListener('online',connectivity);window.addEventListener('offline',connectivity);window.addEventListener('resize',()=>{if(state.mode==='profile')drawProfile()});connectivity();
 notice('Demo route · real geographic boundaries and bundled Copernicus elevation samples.');render(true);
+const launch=new URLSearchParams(location.search);
+if(launch.get('live')==='1')lookup('',false,true,true);
+else if(launch.get('flight')){$('flight-query').value=launch.get('flight').slice(0,12);lookup($('flight-query').value,false,false,true);}

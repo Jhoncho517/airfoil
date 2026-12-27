@@ -7,6 +7,7 @@ Browser (Vite + Three.js) → same-origin local Node HTTP API → OpenSky, adsbd
 ### API routes
 
 - `GET /api/health`: local health status.
+- `GET /api/live-sample`: fresh airborne commercial aircraft from a bounded northeastern US state-vector query.
 - `GET /api/flight?q=DAL123`: current observed aircraft state, with optional reference type/registration metadata.
 - `GET /api/weather?lat=41.1&lon=-105.55&alt=10668`: forecast pressure levels, nearest UTC forecast hour, and altitude-interpolated atmospheric sample.
 - `GET /api/terrain?lat=41.1&lon=-105.55`: 81 DEM samples, centered at rounded coordinates.

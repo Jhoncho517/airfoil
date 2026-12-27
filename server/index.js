@@ -1,7 +1,7 @@
 import {createServer} from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
-import {flight,weather,terrain} from './providers.js';
+import {flight,weather,terrain,liveSample} from './providers.js';
 const port=Number(process.env.PORT||8787), root=resolve('dist');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.png':'image/png','.svg':'image/svg+xml'};
 const reply=(res,status,data)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(data));};
@@ -18,6 +18,7 @@ createServer(async(req,res)=>{
       bucket.n++;recent.set(key,bucket);if(recent.size>1000)recent.delete(recent.keys().next().value);
       if(bucket.n>45)return reply(res,429,{error:'Local rate limit; wait a minute.'});
       if(u.pathname==='/api/health')return reply(res,200,{ok:true,openskyAuth:!!process.env.OPENSKY_CLIENT_ID});
+      if(u.pathname==='/api/live-sample')return reply(res,200,await liveSample());
       if(u.pathname==='/api/flight')return reply(res,200,await flight(p.get('q')||''));
       if(u.pathname==='/api/weather'||u.pathname==='/api/terrain'){
         const lat=number(p,'lat',-90,90),lon=number(p,'lon',-180,180);
