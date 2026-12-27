@@ -43,6 +43,12 @@
         <button id="demo">Demo flight</button>
       </div>
       <div id="notice" role="status" hidden></div>
+      <div id="recovery" hidden>
+        <button id="retryFeed">Retry live data</button><button id="keyAction">Use a personal key</button
+        ><a target="_blank" rel="noopener noreferrer" href="https://globe.adsb.fi/"
+          >Open external flight map ↗</a
+        >
+      </div>
       <div class="grid">
         <section class="panel world">
           <div id="stage">
@@ -173,8 +179,9 @@
         </section>
       </div>
       <footer>
-        Educational use only. Airfoil geometry and angle are user assumptions.
-        <button id="sources">Sources and limits</button>
+        Educational use only. Airfoil shape and angle are assumptions.
+        <a href="https://adsb.fi/">adsb.fi</a> <button id="feedSetup">Live data settings</button
+        ><button id="sources">Sources and limits</button>
       </footer>
     </main>
     <dialog id="drawer">

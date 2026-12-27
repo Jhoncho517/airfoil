@@ -136,9 +136,27 @@ export function parseAdsb(row, stamp, now = Date.now()) {
 }
 const fresh = (f) =>
   f && f.observedAt && f.ageSec <= 120 && Date.parse(f.observedAt) <= Date.now() + 30000;
+// Honor provider cooldowns across requests served by this instance.
+const cooldown = new Map();
+let nextFiRequest = 0;
 const short = async (url, ms = 4500, opts = {}) => {
-  const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) });
-  if (!r.ok) throw fail(r.status === 429 ? 429 : 502, 'Feed returned ' + r.status);
+  const host = new URL(url).hostname;
+  const now = Date.now();
+  if ((cooldown.get(host) || 0) > now) throw fail(429, host + ' rate limited');
+  if (host === 'opendata.adsb.fi') {
+    if (nextFiRequest > now) throw fail(503, 'Backup busy');
+    nextFiRequest = now + 1050;
+  }
+  const r = await fetch(url, { ...opts, signal: AbortSignal.timeout(ms) }).catch((e) => {
+    throw fail(503, host + ' ' + e.name);
+  });
+  if (r.status === 429) {
+    const wait = r.headers.get('retry-after') || r.headers.get('x-rate-limit-retry-after-seconds');
+    const until = wait && /^\d+$/.test(wait) ? now + Number(wait) * 1000 : Date.parse(wait);
+    cooldown.set(host, Number.isFinite(until) && until > now ? until : now + 90000);
+    throw fail(429, host + ' rate limited');
+  }
+  if (!r.ok) throw fail(502, host + ' ' + r.status);
   return r.json();
 };
 async function directory(path) {
@@ -148,9 +166,38 @@ async function directory(path) {
     async () => (await short('https://api.adsbdb.com/v0/' + path, 2800)).response,
   ).catch(() => null);
 }
-async function adsb(path) {
-  const d = await memo('adsb:' + path, 10500, () => short('https://api.adsb.lol/v2/' + path));
-  return (d.ac || []).map((r) => parseAdsb(r, d.now)).filter(Boolean);
+export function validateFeedKey(value) {
+  if (typeof value !== 'string' || !/^sk-lol-[A-Za-z0-9_.~-]{8,300}$/.test(value))
+    throw fail(400, 'Enter an adsb.lol key starting with sk-lol-.');
+  return value;
+}
+async function adsb(path, fi = false, key = '') {
+  const region = path.startsWith('lat/');
+  const source = fi ? 'adsb.fi' : 'adsb.lol';
+  const base = fi
+    ? 'https://opendata.adsb.fi/api/' + (region ? 'v3/' : 'v2/')
+    : 'https://api.adsb.lol/v2/';
+  const query = fi ? path.replace(/^reg\//, 'registration/') : path;
+  // A browser-supplied key stays local to this request. Never put it in
+  // a URL, a cache, a log, or another provider's request.
+  let d;
+  if (key && !fi) {
+    const r = await fetch(base + query, {
+      headers: { 'x-api-key': validateFeedKey(key) },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (r.status === 401 || r.status === 403)
+      throw fail(401, 'adsb.lol rejected the key. Check its value or expiry.');
+    if (r.status === 429)
+      throw fail(429, 'Your personal feed is at its limit. Check your adsb.lol allowance.');
+    if (!r.ok) throw fail(503, 'Personal feed unavailable.');
+    d = await r.json();
+  } else d = await memo(source + ':' + query, region ? 45000 : 14000, () => short(base + query, 13000));
+  return (d.ac || [])
+    .map((row) => parseAdsb(row, d.now))
+    .filter(Boolean)
+    .map((f) => ({ ...f, source }));
 }
 async function sky(hex, box) {
   const p = new URLSearchParams();
@@ -163,7 +210,7 @@ async function sky(hex, box) {
     p.set('lomax', e);
   }
   const d = await memo('sky:' + p, hex ? 15000 : 55000, async () =>
-    short('https://opensky-network.org/api/states/all' + (p.size ? '?' + p : ''), 8000, {
+    short('https://opensky-network.org/api/states/all' + (p.size ? '?' + p : ''), 24000, {
       headers: await skyHeaders(),
     }),
   );
@@ -194,34 +241,81 @@ const areas = {
   Gulf: [25, 55],
   Brazil: [-23, -46],
 };
-export async function discover(region = 'World') {
-  if (region !== 'World' && !Object.hasOwn(areas, region)) throw fail(400, 'Invalid region');
-  const [lat, lon] = areas[region] || areas.Europe;
-  const primary =
-    region === 'World' ? () => sky() : () => adsb('lat/' + lat + '/lon/' + lon + '/dist/220');
-  const fallback =
-    region === 'World'
-      ? () => adsb('lat/' + lat + '/lon/' + lon + '/dist/220')
-      : () => sky(null, [lat - 3, lon - 4, lat + 3, lon + 4]);
-  let rows = [],
-    limited = false,
-    backup = false;
-  for (const get of [primary, fallback]) {
-    try {
-      rows = (await get()).filter((f) => fresh(f) && match(f));
-      if (rows.length) break;
-    } catch (e) {
-      limited ||= e.status === 429;
+// Give the preferred provider a head start. A slow request must not use
+// up the whole browser deadline before independent feeds get a chance.
+async function firstReports(sources, accept) {
+  const errors = [],
+    reports = [];
+  return new Promise((resolve) => {
+    let next = 0,
+      pending = 0,
+      done = false,
+      timer;
+    function start() {
+      clearTimeout(timer);
+      if (done) return;
+      if (next === sources.length) {
+        if (!pending) resolve({ reports, errors });
+        return;
+      }
+      const get = sources[next++];
+      pending++;
+      if (next < sources.length) timer = setTimeout(start, 2400);
+      Promise.resolve()
+        .then(get)
+        .then((rows) => {
+          if (done) return;
+          const valid = rows.filter(accept);
+          if (valid.some(fresh)) {
+            done = true;
+            clearTimeout(timer);
+            resolve({ reports: valid, errors });
+          } else reports.push(...valid);
+        })
+        .catch((e) => {
+          if (!done) errors.push(e);
+        })
+        .finally(() => {
+          pending--;
+          start();
+        });
     }
-    backup = true;
+    start();
+  });
+}
+function outage(errors) {
+  const limited = errors.length > 0 && errors.every((e) => e.status === 429);
+  const error = fail(
+    limited ? 429 : 503,
+    limited
+      ? 'Position feeds are rate limited. Please retry later.'
+      : 'Live feeds are temporarily unavailable. Try another region or flight.',
+  );
+  error.feeds = errors.map((e) =>
+    /^(api.adsb.lol|opendata.adsb.fi|opensky-network.org) /.test(e.message) ? e.message : 'Unavailable',
+  );
+  return error;
+}
+export async function discover(region = 'World', key = runtimeEnv.ADSB_LOL_API_KEY) {
+  if (region !== 'World' && !Object.hasOwn(areas, region)) throw fail(400, 'Invalid region');
+  // Only promise worldwide coverage when the worldwide feed actually responded.
+  const global = region === 'World';
+  const [lat, lon] = areas[region] || areas.America;
+  const path = 'lat/' + lat + '/lon/' + lon + '/dist/220';
+  const regional = [() => adsb(path, true), () => adsb(path)];
+  const sources = key
+    ? [() => adsb(path, false, key)]
+    : global
+      ? [() => sky(), ...regional]
+      : [...regional, () => sky(null, [lat - 3, lon - 4, lat + 3, lon + 4])];
+  const { reports, errors } = await firstReports(sources, match);
+  const rows = reports.filter(fresh);
+  if (!rows.length) {
+    if (key && errors[0]?.status) throw errors[0];
+    if (errors.length === sources.length) throw outage(errors);
+    throw fail(503, 'No recent aircraft reports. Try another region or search a callsign.');
   }
-  if (!rows.length)
-    throw fail(
-      limited ? 429 : 503,
-      limited
-        ? 'Live feed quota reached. Try later.'
-        : 'No fresh aircraft reports here. Try another region or search a callsign.',
-    );
+  const backup = global && rows[0].source !== 'OpenSky';
   // Retain a geographically distributed sample instead of returning the entire feed.
   const selected = [],
     bins = new Map();
@@ -244,14 +338,15 @@ export async function discover(region = 'World') {
   return {
     flights: selected,
     count: rows.length,
-    region: backup && region === 'World' ? 'Europe' : region,
+    region: backup ? 'America' : region,
+    requestedRegion: region,
     source: rows[0].source,
   };
 }
 export async function liveSample() {
   return (await discover()).flights[0];
 }
-export async function flight(input, kind = 'auto') {
+export async function flight(input, kind = 'auto', key = runtimeEnv.ADSB_LOL_API_KEY) {
   const q = normalize(input).replace(/^([A-Z0-9]{2})-(?=\d+$)/, '$1');
   if (!/^[A-Z0-9-]{2,12}$/.test(q))
     throw fail(400, 'Enter an airline and number, operating callsign, registration or ICAO24.');
@@ -285,32 +380,27 @@ export async function flight(input, kind = 'auto') {
       : reg
         ? f.registration?.replaceAll('-', '') === q.replaceAll('-', '')
         : f.callsign === cs;
-  let reports = [],
-    errors = [];
-  try {
-    reports = (await adsb(hex ? 'hex/' + hex : reg ? 'reg/' + q : 'callsign/' + cs)).filter(filter);
-  } catch (e) {
-    errors.push(e);
-  }
-  if (!reports.some(fresh)) {
-    let id = hex;
-    if (reg) id = (await directory('aircraft/' + q))?.aircraft?.mode_s?.toLowerCase();
-    if (!reg || id)
-      try {
-        const found = (await sky(id)).filter((f) => (id ? f.icao24 === id : filter(f)));
-        reports.push(...found);
-      } catch (e) {
-        errors.push(e);
-      }
-  }
+  const path = hex ? 'hex/' + hex : reg ? 'reg/' + q : 'callsign/' + cs;
+  const sources = key
+    ? [() => adsb(path, false, key)]
+    : [
+        () => adsb(path),
+        () => adsb(path, true),
+        async () => {
+          if (!reg) return sky(hex);
+          const id = (await directory('aircraft/' + q))?.aircraft?.mode_s?.toLowerCase();
+          if (!id) return [];
+          return (await sky(id)).filter((f) => f.icao24 === id).map((f) => ({ ...f, registration: q }));
+        },
+      ];
+  const { reports, errors } = await firstReports(sources, filter);
   const good = reports.filter(fresh).sort((a, b) => a.ageSec - b.ageSec);
   if (new Set(good.map((f) => f.icao24)).size > 1)
     throw fail(409, 'Multiple matches. Search with the aircraft ICAO24 address.');
   if (!good.length) {
     if (reports.length) throw fail(404, 'Only stale positions found. Try again later.');
-    if (errors.some((e) => e.status === 429))
-      throw fail(429, 'Provider quota reached. Wait a minute before retrying.');
-    if (errors.length === 2) throw fail(503, 'Position feeds unavailable. Retry in a moment.');
+    if (key && errors[0]?.status) throw errors[0];
+    if (errors.length === sources.length) throw outage(errors);
     throw fail(
       404,
       'No recent position for ' +

@@ -2,15 +2,15 @@
 
 ## Architecture
 
-Browser (Vite + Three.js) → same-origin local Node HTTP API → OpenSky, adsb.lol, adsbdb and Open-Meteo. API credentials stay on the server. The server uses short in-memory provider response caches, input validation, request timeouts and a basic local rate limiter. It is bound to loopback intentionally. A public multi-user deployment needs additional infrastructure, distributed quotas, secure credential storage, monitoring and provider agreements.
+Browser (Vite + Three.js) → same-origin local Node HTTP API → OpenSky, adsb.lol, [adsb.fi](https://adsb.fi/), adsbdb and Open-Meteo. API credentials stay on the server. The server uses short in-memory provider response caches, input validation, request timeouts and a basic local rate limiter. It is bound to loopback intentionally. A public multi-user deployment needs additional infrastructure, distributed quotas, secure credential storage, monitoring and provider agreements.
 
 ### API routes
 
 - `GET /api/health`: local health status.
 - `GET /api/live-sample`: one recent airborne observation.
-- `GET /api/traffic?region=World` samples up to 950 geographically distributed airline-style callsigns above 2,400 m and faster than 90 m/s. Worldwide discovery tries OpenSky first. If unavailable, discovery switches to a labeled central Europe region via adsb.lol. Regional discovery reverses the provider order. Search is independent of these display filters.
+- `GET /api/traffic?region=World` samples up to 950 geographically distributed airline-style callsigns above 2,400 m and faster than 90 m/s. Worldwide discovery tries OpenSky first. If unavailable, discovery switches to a labeled Northeast US sample via adsb.fi or adsb.lol. Regional discovery starts with these feeds and falls back to a bounded OpenSky query. The server caches regional queries for 45 seconds and honors Retry-After responses per provider instance. Search is independent of these display filters.
 - `GET /api/aircraft?id=abcdef` queries optional type and registration information.
-- `GET /api/flight?q=DAL123`: latest matching state from adsb.lol with OpenSky fallback. Use `kind=hex` for unambiguous aircraft lookup. The tracker follows that aircraft ID after selection. Duplicate IDs for one callsign require clarification. Both position and altitude are required.
+- `GET /api/flight?q=DAL123`: latest matching state from adsb.lol with adsb.fi and OpenSky fallbacks. Use `kind=hex` for unambiguous aircraft lookup. The tracker follows that aircraft ID after selection. Duplicate IDs for one callsign require clarification. Both position and altitude are required.
 - `GET /api/weather?lat=41.1&lon=-105.55&alt=10668`: forecast pressure levels, nearest UTC forecast hour, and altitude-interpolated atmospheric sample.
 - `GET /api/terrain?lat=41.1&lon=-105.55`: 81 DEM samples, centered at rounded coordinates.
 

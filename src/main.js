@@ -37,7 +37,14 @@ const text = (id, s) => ($(id).textContent = s),
     Number.isFinite(x)
       ? x.toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d })
       : '—';
+let feedKey = '',
+  failedFlight = null;
 const warn = (s) => {
+  $('recovery').hidden =
+    !s ||
+    !/feed|provider|key|quota|timeout|temporarily|network|rate limit|aircraft reports/i.test(s) ||
+    s.startsWith('Searching');
+
   $('notice').hidden = !s;
   text('notice', s);
 };
@@ -89,14 +96,24 @@ let view,
   selectedMode = 'flow',
   badGL = false;
 const api = async (path, params = {}) => {
+  const keyed = feedKey && ['flight', 'traffic'].includes(path);
   const r = await fetch('/api/' + path + '?' + new URLSearchParams(params), {
-    signal: AbortSignal.timeout(21000),
+    ...(keyed
+      ? { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: feedKey, redirect: 'error' }
+      : {}),
+    signal: AbortSignal.timeout(36000),
     cache: 'no-store',
   });
   if (!r.headers.get('content-type')?.includes('json'))
     throw Error('Data service unavailable. Please reload.');
   const data = await r.json();
-  if (!r.ok) throw Error(data.error || 'Feed unavailable');
+  if (!r.ok) {
+    if (keyed && [401, 429].includes(r.status)) {
+      S.paused = true;
+      lastTraffic = Date.now();
+    }
+    throw Error(data.error || 'Feed unavailable');
+  }
   return data;
 };
 function clock() {
@@ -240,7 +257,11 @@ async function draw(reset = false) {
   $('scene').style.visibility = 'hidden';
   let msg = '';
   const captions = {
-    map: S.sim ? 'Simulated route · Natural Earth' : 'Natural Earth · dashed line shows track direction',
+    map: S.sim
+      ? 'Simulated route · Natural Earth'
+      : S.regionalBackup
+        ? 'Northeast US traffic · Search worldwide'
+        : 'Natural Earth · dashed line shows track direction',
     profile: S.sim
       ? 'Demo altitude (ft)'
       : 'Altitude (ft) · ' + S.history.length + ' observations · UTC',
@@ -359,6 +380,7 @@ function update(f, reset) {
   if (S.mode === 'terrain') loadTerrain();
 }
 function choose(f) {
+  failedFlight = null;
   const n = ++seq;
   clearFlight();
   warn('');
@@ -389,7 +411,10 @@ async function track(q, kind = 'auto') {
       setMode('map');
     }
   } catch (e) {
-    if (n === seq) warn(e.message + (S.flight ? ' Previous selection retained.' : ''));
+    if (n === seq) {
+      failedFlight = [q, kind];
+      warn(e.message + (S.flight ? ' Previous selection retained.' : ''));
+    }
   } finally {
     if (n === seq) searching = false;
   }
@@ -403,7 +428,7 @@ async function refresh() {
   try {
     const f = await api('flight', { q: S.flight.icao24, kind: 'hex' });
     if (n !== seq) return;
-    if ($('notice').textContent.startsWith('Last position retained.')) warn('');
+    if (!$('recovery').hidden || $('notice').textContent.startsWith('Last position retained.')) warn('');
     update(
       {
         ...S.flight,
@@ -430,12 +455,19 @@ async function traffic(pick = false) {
   const n = ++trafficSeq,
     start = seq;
   lastTraffic = Date.now();
-  text('count', '…');
+  const requested = pick ? $('region').value : S.requestedRegion || $('region').value;
+  if (!S.traffic.length) text('count', '…');
   try {
-    const d = await api('traffic', { region: $('region').value });
+    const d = await api('traffic', { region: requested });
     if (n !== trafficSeq) return;
     S.traffic = d.flights;
+    S.requestedRegion = requested;
+    S.regionalBackup = d.region !== requested;
     $('region').value = d.region;
+    $('browse').title =
+      d.region !== requested
+        ? 'Worldwide feed unavailable. Showing Northeast US traffic. Search works worldwide.'
+        : 'Browse recent flights';
     text('count', S.traffic.length);
     if (start === seq && pick && S.traffic.length) {
       const preferred =
@@ -452,8 +484,11 @@ async function traffic(pick = false) {
     } else if (S.mode === 'map') draw();
   } catch (e) {
     if (n !== trafficSeq) return;
-    text('count', '—');
-    if (!S.flight || pick) warn(e.message + ' Search a specific flight or choose Demo flight.');
+    S.traffic = S.traffic.filter((f) => age(f) < 120);
+    text('count', S.traffic.length || 'Retry');
+    if (S.mode === 'map') draw();
+    // Background map requests must never overwrite a dedicated flight search.
+    if (start === seq && pick && !searching && !S.sim) warn(e.message);
   }
 }
 function demo(p = 0.64) {
@@ -471,13 +506,50 @@ function open(title, html) {
   $('body').innerHTML = html;
   $('drawer').showModal();
 }
+function retryFeed() {
+  if (failedFlight) return track(...failedFlight);
+  if (S.flight && !S.sim) return refresh();
+  warn('Loading live positions…');
+  return traffic(true);
+}
+$('retryFeed').onclick = retryFeed;
+$('feedSetup').onclick = $('keyAction').onclick = () => {
+  open(
+    'Live data settings',
+    `<p>Shared providers can reach their limits. For a personal allowance, <a href="https://www.adsb.lol/mmb" target="_blank" rel="noopener noreferrer">get an adsb.lol key ↗</a>.</p>
+ <p>Your browser holds the key in memory until you reload or disconnect. Airfoil sends it through this server to adsb.lol for position requests. Your allowance covers both searches and automatic updates.</p>
+ <form id="keyForm"><label for="personalKey">Personal API key</label><input required autocomplete="off" type="password" id="personalKey" placeholder="sk-lol-…" maxlength="307" pattern="sk-lol-.{8,300}"><button type="submit">Use key and retry</button></form>
+ ${feedKey ? '<button id="disconnect">Disconnect and use shared feeds</button>' : ''}`,
+  );
+  function change(key) {
+    feedKey = key;
+    $('personalKey').value = '';
+    $('drawer').close();
+    text('feedSetup', key ? 'Personal feed settings' : 'Live data settings');
+    text('keyAction', key ? 'Check personal key' : 'Use a personal key');
+    ++seq;
+    ++trafficSeq;
+    searching = polling = false;
+    S.paused = false;
+    retryFeed();
+  }
+  $('keyForm').onsubmit = (e) => {
+    e.preventDefault();
+    change($('personalKey').value.trim());
+  };
+  if ($('disconnect')) $('disconnect').onclick = () => change('');
+};
+$('drawer').addEventListener('close', () => {
+  if ($('personalKey')) $('personalKey').value = '';
+});
 function about() {
   open(
     'Sources and limits',
-    '<p>Search an active flight by airline and number, operating callsign, registration or ICAO24 address. For ambiguous six-character identifiers use <b>hex:</b> before the address. Codeshares, changed callsigns and gaps in coverage can prevent matches.</p><p><a href="https://openskynetwork.github.io/opensky-api/rest.html">OpenSky</a> and <a href="https://adsb.lol">adsb.lol</a> provide positions. <a href="https://www.adsbdb.com/">adsbdb</a> supplies airline and aircraft metadata. The worldwide map displays a sample of up to 950 airborne flights, with regional filters. The selected aircraft refreshes every 20 seconds while visible. A blue aircraft is another recent report. Dashed lines show direction, solid trails join session observations.</p><p>Altitude uses geometric height where supplied and otherwise barometric altitude. The aircraft phase is estimated from vertical speed. Wind and pressure use <a href="https://open-meteo.com/">Open-Meteo</a> forecasts interpolated in height. Terrain uses Copernicus DEM GLO-90 via Open-Meteo. The 3D airframes use approximate reference geometry.</p><p>The symmetric Joukowski section solves steady potential flow with the Kutta condition. The angle and shape are adjustable assumptions. Pressure coefficient is dimensionless. The blue-to-red scale clips values outside its endpoints. The speed animation is slowed for visibility. Results omit shocks, viscosity and stall. The 3D flow and colors are illustrative. Unsuitable for operational navigation.</p>',
+    '<p>Search an active flight by airline and number, operating callsign, registration or ICAO24 address. For ambiguous six-character identifiers use <b>hex:</b> before the address. Codeshares, changed callsigns and gaps in coverage can prevent matches.</p><p><a href="https://openskynetwork.github.io/opensky-api/rest.html">OpenSky</a>, <a href="https://adsb.lol">adsb.lol</a> and <a href="https://adsb.fi/">adsb.fi</a> provide positions. If the worldwide feed is unavailable, the map switches to Northeast US. Search still checks flights worldwide. <a href="https://www.adsbdb.com/">adsbdb</a> supplies airline and aircraft metadata. The worldwide map displays a sample of up to 950 airborne flights, with regional filters. The selected aircraft refreshes every 20 seconds while visible. A blue aircraft is another recent report. Dashed lines show direction, solid trails join session observations.</p><p>Altitude uses geometric height where supplied and otherwise barometric altitude. The aircraft phase is estimated from vertical speed. Wind and pressure use <a href="https://open-meteo.com/">Open-Meteo</a> forecasts interpolated in height. Terrain uses Copernicus DEM GLO-90 via Open-Meteo. The 3D airframes use approximate reference geometry.</p><p>The symmetric Joukowski section solves steady potential flow with the Kutta condition. The angle and shape are adjustable assumptions. Pressure coefficient is dimensionless. The blue-to-red scale clips values outside its endpoints. The speed animation is slowed for visibility. Results omit shocks, viscosity and stall. The 3D flow and colors are illustrative. Unsuitable for operational navigation.</p>',
   );
 }
 $('browse').onclick = () => {
+  if ($('count').textContent === 'Retry') return traffic(!S.flight);
   open(
     'Airborne flights',
     '<input id="filter" aria-label="Filter callsigns" placeholder="Filter callsigns"><div id="list"></div>',
@@ -556,6 +628,7 @@ $('demo').onclick = () => {
   }
   ++seq;
   clearFlight();
+  failedFlight = null;
   S.sim = true;
   S.model = 'B738';
   S.paused = true;
@@ -583,7 +656,7 @@ setInterval(() => {
   clock();
   if (document.hidden || S.sim) return;
   if (!S.paused && S.flight && Date.now() - lastPoll >= 20000) refresh();
-  if (!searching && Date.now() - lastTraffic >= 90000)
+  if (!S.paused && !searching && Date.now() - lastTraffic >= 90000)
     traffic(!S.flight && !$('query').value && !args.has('flight') && !args.has('hex'));
 }, 1000);
 setInterval(() => {
@@ -597,6 +670,8 @@ const args = new URLSearchParams(location.search);
 render(true);
 if (args.has('demo')) $('demo').click();
 else if (args.has('hex') || args.has('flight')) {
-  track(args.get('hex') || args.get('flight') || '', args.has('hex') ? 'hex' : 'auto');
-  traffic();
+  lastTraffic = Date.now();
+  track(args.get('hex') || args.get('flight') || '', args.has('hex') ? 'hex' : 'auto').finally(() => {
+    if (!S.sim) traffic();
+  });
 } else traffic(true);

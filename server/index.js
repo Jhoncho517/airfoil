@@ -9,6 +9,7 @@ import {
   discover,
   aircraftInfo,
   configureRuntime,
+  validateFeedKey,
 } from './providers.js';
 configureRuntime(process.env);
 const port = Number(process.env.PORT || 8787),
@@ -35,10 +36,12 @@ const number = (p, key, min, max) => {
 const recent = new Map();
 createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (req.method !== 'GET') return reply(res, 405, { error: 'GET only' });
+
   try {
     const u = new URL(req.url, 'http://localhost'),
       p = u.searchParams;
+    const personal = req.method === 'POST' && ['/api/traffic', '/api/flight'].includes(u.pathname);
+    if (!personal && req.method !== 'GET') return reply(res, 405, { error: 'GET only' });
     if (u.pathname.startsWith('/api/')) {
       const key = req.socket.remoteAddress,
         now = Date.now(),
@@ -51,14 +54,25 @@ createServer(async (req, res) => {
       recent.set(key, bucket);
       if (recent.size > 1000) recent.delete(recent.keys().next().value);
       if (bucket.n > 45) return reply(res, 429, { error: 'Local rate limit; wait a minute.' });
+      let feedKey;
+      if (personal) {
+        if (
+          req.headers['content-type'] !== 'text/plain' ||
+          !(Number(req.headers['content-length']) > 0 && Number(req.headers['content-length']) <= 320)
+        )
+          return reply(res, 400, { error: 'Invalid feed key request.' });
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        feedKey = validateFeedKey(body);
+      }
       if (u.pathname === '/api/health')
         return reply(res, 200, { ok: true, openskyAuth: !!process.env.OPENSKY_CLIENT_ID });
       if (u.pathname === '/api/traffic')
-        return reply(res, 200, await discover(p.get('region') || 'World'));
+        return reply(res, 200, await discover(p.get('region') || 'World', feedKey));
       if (u.pathname === '/api/aircraft') return reply(res, 200, await aircraftInfo(p.get('id') || ''));
       if (u.pathname === '/api/live-sample') return reply(res, 200, await liveSample());
       if (u.pathname === '/api/flight')
-        return reply(res, 200, await flight(p.get('q') || '', p.get('kind')));
+        return reply(res, 200, await flight(p.get('q') || '', p.get('kind'), feedKey));
       if (u.pathname === '/api/weather' || u.pathname === '/api/terrain') {
         const lat = number(p, 'lat', -90, 90),
           lon = number(p, 'lon', -180, 180);

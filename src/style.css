@@ -760,3 +760,27 @@ dialog::backdrop {
     max-width: 122px;
   }
 }
+
+#recovery:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  font-size: 0.92rem;
+}
+#recovery button,
+#keyForm button {
+  background: #143d40;
+  color: var(--mint);
+  padding: 10px 14px;
+}
+#recovery a,
+#body a,
+footer a {
+  color: var(--mint);
+}
+footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}

@@ -19,10 +19,16 @@ Open http://localhost:5173. For a local release build run `npm run build`, then 
 
 1. The default view selects a recently observed aircraft. Pick another plane on the map, browse **Flights**, or enter an active flight number in **Track flight**. Search examples include `DL123` and `DAL123`. Availability changes throughout the day.
 2. If a marketing number fails, try the operating callsign, a registration or `hex:` followed by the six-digit ICAO24 address. A number alone cannot uniquely identify an airline. Shareable queries include `?flight=DL123` and `?hex=abcdef`.
-3. The tracker polls the selected aircraft every 20 seconds while active and visible. The map samples up to 950 flights every 90 seconds. Search runs independently of this sample. The timestamp and source identify each position. Reports reaching two minutes old are marked stale.
+3. The tracker polls the selected aircraft every 20 seconds while active and visible. The map samples up to 950 flights every 90 seconds. If worldwide coverage is unavailable, the map shows a labeled Northeast US sample and periodically retries. Flight search runs independently of this sample. The timestamp and source identify each position. Reports reaching two minutes old are marked stale.
 4. Drag to pan or rotate. Use **Profile** to see altitude reports collected since selection. The solid trail joins observed fixes. The dashed line indicates direction. Select **Demo flight** or open `?demo=1` for simulated playback.
 
 Search depends on active broadcasts, network coverage, quotas and callsign mapping. Scheduled flights, blocked aircraft and codeshares may be missing. Internet access is required for current data. Searches and coordinates are sent through the local server to the applicable providers. The project has no passenger accounts or persistent track database.
+
+## If a feed is unavailable
+
+Use **Retry live data** or open **Live data settings** to enter an optional [adsb.lol key](https://www.adsb.lol/mmb). Use a trusted deployment over HTTPS or localhost. The key stays in browser memory and is sent in the request body through this server to adsb.lol. Reload or disconnect to clear it. Personal mode uses adsb.lol alone for traffic and positions. Regional traffic defaults to Northeast US in this mode. Worldwide callsign search remains available within that provider’s coverage. Automatic updates count toward your allowance.
+
+For a private self-hosted instance, set `ADSB_LOL_API_KEY` in the server environment. Anyone with access can consume that quota. If all feeds are down, an external map link is available. The app never labels simulated positions as live.
 
 ## Experiment with the wing
 
@@ -32,7 +38,7 @@ The generic 3D airframe, airflow and pressure colors are illustrative. Shape and
 
 ## Data and configuration
 
-- [OpenSky Network](https://openskynetwork.github.io/opensky-api/rest.html) and [adsb.lol](https://www.adsb.lol/) supply aircraft states. [adsbdb](https://www.adsbdb.com/) provides optional airline and aircraft metadata.
+- [OpenSky Network](https://openskynetwork.github.io/opensky-api/rest.html), [adsb.lol](https://www.adsb.lol/) and [adsb.fi](https://adsb.fi/) supply aircraft states. The adsb.fi open data service is for personal, non-commercial use. [adsbdb](https://www.adsbdb.com/) provides optional airline and aircraft metadata.
 - [Open-Meteo](https://open-meteo.com/en/docs) supplies forecast pressure levels. Terrain includes modified Copernicus DEM GLO-90 data (2021) from the [Copernicus Programme](https://doi.org/10.5270/ESA-c5d3d65) via the [Elevation API](https://open-meteo.com/en/docs/elevation-api).
 - [Natural Earth](https://www.naturalearthdata.com/) outlines from [World Atlas](https://github.com/topojson/world-atlas) are bundled for the map and globe.
 
